@@ -1,8 +1,9 @@
-import {installViewport} from './viewport.mjs?v=0.0.1-audio2';
-import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls} from './editor.mjs?v=0.0.1-audio2';
+import {FrameMeter} from './frame-meter.mjs?v=0.0.1-frame3';
+import {installViewport} from './viewport.mjs?v=0.0.1-frame3';
+import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls} from './editor.mjs?v=0.0.1-frame3';
 import {NDSEngine} from './emulator.mjs';
 import {dbGet,dbPut,dbDelete,romIdentity} from './storage.mjs';
-import {W,H,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,held,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE} from './layout.mjs?v=0.0.1-audio2';
+import {W,H,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,held,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE} from './layout.mjs?v=0.0.1-frame3';
 const $=s=>document.querySelector(s),board=$('#board'),STORAGE='court-touch-layout-v1',controlLayers=new Map();
 let ctx=board.getContext('2d');
 // Keep backing buffers independent of Safari's animated viewport. CSS scales the canvas.
@@ -73,12 +74,13 @@ function updateActive(){if(editing)return;active=held(state,pointers.values());f
 function circle(x,y,r,fill,stroke){ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1.5;ctx.stroke();}}
 function round(x,y,w,h,r,fill,stroke){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1;ctx.stroke();}}
 function text(t,x,y,size=12,color='#e9f3ed',align='center',weight=500){ctx.fillStyle=color;ctx.font=`${weight} ${size}px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif`;ctx.textAlign=align;ctx.textBaseline='middle';ctx.fillText(t,x,y);}
-let showFPS=false,lastFPS=null,lastFPSTime=0;
+let showFPS=false,lastFPS=null,lastFPSTime=0,lastMeterLabel=0;const frameMeter=new FrameMeter();
 try{showFPS=localStorage.getItem('web-nds-show-fps')==='true';}catch{}
 $('#showFPS').checked=showFPS;$('#fpsOverlay').hidden=!showFPS;
 $('#showFPS').onchange=e=>{showFPS=e.target.checked;$('#fpsOverlay').hidden=!showFPS;try{localStorage.setItem('web-nds-show-fps',String(showFPS));}catch{toast('无法保存帧率开关设置');}};
 function draw(){
- if(showFPS){const label=!engine.loaded?'FPS —':!engine.running?'已暂停':lastFPS===null||performance.now()-lastFPSTime>5000?'FPS —':lastFPS.toFixed(0)+' FPS';if($('#fpsOverlay').textContent!==label)$('#fpsOverlay').textContent=label;}
+ const now=performance.now(),meter=frameMeter.sample(engine.framesReceived,now,engine.loaded&&engine.running);
+ if(showFPS&&(now-lastMeterLabel>250||!engine.running)){const workerFPS=lastFPS!==null&&now-lastFPSTime<5000?lastFPS.toFixed(0):'—';const label=!engine.loaded?'画面 — · 游戏 —':!engine.running?'已暂停':`画面 ${meter.fps??'—'} · 游戏 ${workerFPS}`+(meter.stalls?' · 卡顿 '+meter.stalls:'');if($('#fpsOverlay').textContent!==label)$('#fpsOverlay').textContent=label;lastMeterLabel=now;}
 
  const box=board.getBoundingClientRect();ctx.setTransform(board.width/W,0,0,board.height/H,0,0);scale=box.width/W;const scaleText='显示比例 '+Math.round(scale*100)+'%';if($('#scale').textContent!==scaleText)$('#scale').textContent=scaleText;
  ctx.fillStyle='#102a35';ctx.fillRect(0,0,W,H);ctx.strokeStyle='#1c3d48';ctx.lineWidth=1;for(let x=-H;x<W;x+=48){ctx.beginPath();ctx.moveTo(x,H);ctx.lineTo(x+H,0);ctx.stroke();}
@@ -92,16 +94,18 @@ function draw(){
   const mainContext=ctx,pad=6,ratio=board.width/W,lw=r.width+pad*2,lh=r.height+pad*2;
   let layer=controlLayers.get(r.id);if(!layer){const canvas=document.createElement('canvas');layer={canvas,context:canvas.getContext('2d')};controlLayers.set(r.id,layer);}
   const width=Math.ceil(lw*ratio),height=Math.ceil(lh*ratio);if(layer.canvas.width!==width||layer.canvas.height!==height){layer.canvas.width=width;layer.canvas.height=height;}
-  ctx=layer.context;ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,width,height);ctx.setTransform(width/lw,0,0,height/lh,-(r.x-pad)*width/lw,-(r.y-pad)*height/lh);
+  const finger=r.kind==='dpad'?[...pointers.values()].find(p=>!p.ignored&&hit(state,p)?.id==='dpad'):null;
+  const layerKey=JSON.stringify([r.kind,r.label,r.customLabel,r.x,r.y,r.width,r.height,on,finger?.x,finger?.y,r.kind==='dpad'?[...active].filter(k=>['up','down','left','right'].includes(k)):null]);
+  if(layer.key!==layerKey){ctx=layer.context;ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,width,height);ctx.setTransform(width/lw,0,0,height/lh,-(r.x-pad)*width/lw,-(r.y-pad)*height/lh);
   if(r.kind==='dpad'){
    const cx=r.x+r.width/2,cy=r.y+r.height/2,R=r.width/2;
    circle(cx,cy,R,'#0b232d','#416575');circle(cx,cy,R*.78,'#173844','#2c5260');circle(cx,cy,R*.2,'#1d4350');
    let vx=(active.has('right')?1:0)-(active.has('left')?1:0),vy=(active.has('down')?1:0)-(active.has('up')?1:0);
-   const finger=[...pointers.values()].find(p=>!p.ignored&&hit(state,p)?.id==='dpad');
    if(finger){vx=(finger.x-cx)/R;vy=(finger.y-cy)/R;}const len=Math.hypot(vx,vy),factor=len?Math.min(1,len)*R*.52/len:0;
    for(const [dx,dy]of [[0,-1],[1,0],[0,1],[-1,0]])circle(cx+dx*R*.88,cy+dy*R*.88,2,'#88adb7');
    circle(cx+vx*factor,cy+vy*factor+3,R*.36,'#061b24');circle(cx+vx*factor,cy+vy*factor,R*.36,on?'#74b8c5':'#3d6674',on?'#c4ec72':'#8db1ba');
   }else{ctx.save();const radius=['face','custom'].includes(r.kind)?r.width/2:12;round(r.x,r.y+3,r.width,r.height,radius,'#071c25');round(r.x,r.y,r.width,r.height,radius,color,on?'#e3ffbb':isCombo?null:'#2c5260');if(isCombo)drawCustomLabel(r);else text(r.label,r.x+r.width/2,r.y+r.height/2,r.kind==='face'?26:['l','r'].includes(r.id)?21:12,'#e9f3ed',undefined,700);if(on){ctx.strokeStyle='#e3ffbb';ctx.lineWidth=2;ctx.beginPath();ctx.roundRect(r.x-2,r.y-2,r.width+4,r.height+4,radius+2);ctx.stroke();}ctx.restore();}
+  layer.key=layerKey;}
   ctx=mainContext;ctx.save();ctx.globalAlpha=state.controlsOpacity/100;ctx.drawImage(layer.canvas,r.x-pad,r.y-pad,lw,lh);ctx.restore();
  }
  if(targets||editing){const bad=new Set(conflicts(state).flat());ctx.setLineDash([5,4]);for(const r of all){const f=expanded(r);ctx.fillStyle=bad.has(r.id)?'#ff9b6220':'#8ad6e80d';if(['dpad','face','custom'].includes(r.kind)){ctx.beginPath();ctx.arc(r.x+r.width/2,r.y+r.height/2,f.width/2,0,Math.PI*2);ctx.fill();}else ctx.fillRect(f.x,f.y,f.width,f.height);ctx.strokeStyle=bad.has(r.id)?'#ffb17f':'#8ad6e8';ctx.lineWidth=1;if(['dpad','face','custom'].includes(r.kind)){ctx.beginPath();ctx.arc(r.x+r.width/2,r.y+r.height/2,f.width/2,0,Math.PI*2);ctx.stroke();}else ctx.strokeRect(f.x,f.y,f.width,f.height);}ctx.setLineDash([]);}
@@ -114,7 +118,7 @@ let gameId=null,gameFile=null,busy=false,resumeAfterPanel=false;
 const engine=new NDSEngine({
  onSave:async bytes=>{if(!gameId)return;await dbPut('save:'+gameId,bytes);$('#saveStatus').textContent='游戏存档已保存在此设备 · '+new Date().toLocaleTimeString();},
  onStatus:t=>{$('#gameStatus').textContent=t;},onError:t=>{$('#gameStatus').textContent=t;toast(t);},
- onFPS:n=>{if(Number.isFinite(n)){lastFPS=n;lastFPSTime=performance.now();$('#fps').textContent=n.toFixed(0)+' FPS';}}
+ onFPS:n=>{if(Number.isFinite(n)){lastFPS=n;lastFPSTime=performance.now();$('#fps').textContent='游戏 '+n.toFixed(0)+' FPS';}}
 });
 function openGame(){release();engine.pause();$('#gameDialog').showModal();$('#resumeGame').disabled=!engine.loaded;}
 $('#gameOpen').onclick=openGame;

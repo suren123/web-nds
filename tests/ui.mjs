@@ -51,4 +51,4 @@ frame();console.log('PASS UI: custom checkbox assignment/name, synchronized dime
 
 await new Promise(r=>setTimeout(r,200));assert.deepEqual(JSON.parse(savedLayout),await exportState());console.log('PASS local layout persistence and stable canvas buffers through rotation');
 
-assert.equal(el('#fpsOverlay').hidden,true);el('#showFPS').onchange({target:{checked:true}});worker.onmessage({data:{type:'fps',value:58.7}});frame();assert.equal(el('#fpsOverlay').textContent,'59 FPS');el('#showFPS').onchange({target:{checked:false}});assert.equal(el('#fpsOverlay').hidden,true);console.log('PASS FPS overlay toggle and emulator FPS reporting');
+assert.equal(el('#fpsOverlay').hidden,true);el('#showFPS').onchange({target:{checked:true}});worker.onmessage({data:{type:'fps',value:58.7}});frame();assert.equal(el('#fpsOverlay').textContent,'画面 — · 游戏 59');el('#showFPS').onchange({target:{checked:false}});assert.equal(el('#fpsOverlay').hidden,true);console.log('PASS FPS overlay toggle and emulator FPS reporting');

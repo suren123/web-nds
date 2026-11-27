@@ -1,7 +1,7 @@
 export const KEY_ORDER=['right','left','down','up','select','start','b','a','y','x','l','r'];
 export function keyMask(keys){let n=0;for(const k of keys){const i=KEY_ORDER.indexOf(k);if(i>=0)n|=1<<i;}return n;}
 export class NDSEngine{
- constructor({onSave,onStatus,onError,onFPS}){Object.assign(this,{onSave,onStatus,onError,onFPS});this.screens=[0,1].map(()=>Object.assign(document.createElement('canvas'),{width:256,height:192}));this.contexts=this.screens.map(c=>c.getContext('2d'));this.pending=new Map();this.seq=0;this.queue=[];this.offset=0;this.muted=false;}
+ constructor({onSave,onStatus,onError,onFPS}){Object.assign(this,{onSave,onStatus,onError,onFPS});this.screens=[0,1].map(()=>Object.assign(document.createElement('canvas'),{width:256,height:192}));this.contexts=this.screens.map(c=>c.getContext('2d'));this.pending=new Map();this.seq=0;this.queue=[];this.offset=0;this.muted=false;this.framesReceived=0;}
  async sound(){
   if(this.muted)return;
   try{
@@ -36,6 +36,7 @@ export class NDSEngine{
     else if(d.type==='loaded'){clearTimeout(timeout);this.loaded=true;resolve();}
     else if(d.type==='error'){clearTimeout(timeout);this.running=false;reject(Error(d.message));this.onError(d.message);}
     else if(d.type==='frame'){
+     this.framesReceived++;
      for(let i=0;i<2;i++)this.contexts[i].putImageData(new ImageData(new Uint8ClampedArray(d.pixels.buffer,i*196608,196608),256,192),0,0);
      if(this.running&&!this.muted&&this.audio?.state==='running'){if(this.node?.port)this.node.port.postMessage({samples:d.audio},[d.audio.buffer]);else{if(this.queue.length>6){this.queue=[];this.offset=0;}this.queue.push(d.audio);}}
     }else if(d.type==='save'){
