@@ -61,13 +61,3 @@
 ## GitHub Pages
 
 推送 main 后自动测试并将 dist/ 发布到 https://suren123.github.io/web-nds/ 。部署工作流为 `.github/workflows/pages.yml`，无需额外构建。
-
-## 实验版 melonDS
-
-游戏菜单的内核选择器可在 DeSmuME 和 melonDS 0.9.2 实验版之间切换。切换前保存并停止旧游戏，重新选择保留的 ROM 后启动；原触控布局、组合键、双屏调整继续使用。默认仍为 DeSmuME。
-
-实验版使用 44670/melonDS-wasm 固定提交 a3dfaa8a8a2e36ceb9bfdaa8f23f89497a4119cf，经 Emscripten 4.0.22 编译，软件渲染、无 JIT、单线程，不承诺更快。最大 ROM 128 MB。内置 BSD 许可的开源 FreeBIOS 和程序生成的基础固件设置，无需导入任天堂 BIOS 即可尝试未加密 ROM。可选导入自己的 bios7.bin（16 KB）、bios9.bin（4 KB）及 firmware.bin（256 KB）提高兼容性，仅存本机 IndexedDB。加密安全区 ROM 可能需要真实 BIOS。网站不分发任天堂系统文件。音频从内核 32823.6328125 Hz 重采样到 44100 Hz。
-
-DeSmuME 的 .dsv 与 melonDS 的原始 .sav 分开保存（后者键名前缀 melon-save:），不自动互转。原始存档须与当前游戏匹配。
-
-内核为独立 Worker/WASM 模块，GPL v3 或更新版；完整对应源码在 dist/core/melonds/source.tar.gz，适配层和构建说明在 core-src/melonds/。默认离线缓存也包含实验内核。

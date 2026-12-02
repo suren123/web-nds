@@ -1,9 +1,9 @@
-import {FrameMeter} from './frame-meter.mjs?v=0.0.1-melon1';
-import {installViewport} from './viewport.mjs?v=0.0.1-melon1';
-import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls} from './editor.mjs?v=0.0.1-melon1';
+import {FrameMeter} from './frame-meter.mjs?v=0.0.1-stable5';
+import {installViewport} from './viewport.mjs?v=0.0.1-stable5';
+import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls} from './editor.mjs?v=0.0.1-stable5';
 import {NDSEngine} from './emulator.mjs';
 import {dbGet,dbPut,dbDelete,romIdentity} from './storage.mjs';
-import {W,H,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,held,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle} from './layout.mjs?v=0.0.1-melon1';
+import {W,H,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,held,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle} from './layout.mjs?v=0.0.1-stable5';
 const $=s=>document.querySelector(s),board=$('#board'),STORAGE='court-touch-layout-v1',controlLayers=new Map();
 let ctx=board.getContext('2d');
 // Keep backing buffers independent of Safari's animated viewport. CSS scales the canvas.
@@ -115,10 +115,9 @@ function draw(){
  requestAnimationFrame(draw);
 }
 
-let gameId=null,gameFile=null,busy=false,resumeAfterPanel=false,currentCore='desmume';
-const saveKey=(id,core=currentCore)=>core==='melonds'?'melon-save:'+id:'save:'+id;
+let gameId=null,gameFile=null,busy=false,resumeAfterPanel=false;
 const engine=new NDSEngine({
- onSave:async bytes=>{if(!gameId)return;await dbPut(saveKey(gameId),bytes);$('#saveStatus').textContent='游戏存档已保存在此设备 · '+new Date().toLocaleTimeString();},
+ onSave:async bytes=>{if(!gameId)return;await dbPut('save:'+gameId,bytes);$('#saveStatus').textContent='游戏存档已保存在此设备 · '+new Date().toLocaleTimeString();},
  onStatus:t=>{$('#gameStatus').textContent=t;},onError:t=>{$('#gameStatus').textContent=t;toast(t);},
  onFPS:n=>{if(Number.isFinite(n)){lastFPS=n;lastFPSTime=performance.now();}}
 });
@@ -130,22 +129,17 @@ $('#resumeGame').onclick=()=>{$('#gameDialog').close();$('#focus').click();engin
 $('#pauseGame').onclick=()=>{if(!engine.loaded){openGame();return;}if(engine.running){openGame();}else{engine.sound();engine.resume();}};
 $('#hideBottom').onclick=()=>{remember();release();state.hideBottom=!state.hideBottom;if(state.hideBottom)state.swapped=false;updated();$('#hideBottom').textContent=state.hideBottom?'显示下屏':'隐藏下屏';};
 $('#mute').onchange=e=>{engine.setMuted(e.target.checked);if(!e.target.checked)engine.sound();};
-async function refreshBIOS(){const bios=await dbGet('melon-bios')||{};$('#biosStatus').textContent='默认使用开源替代 BIOS；可选文件：'+['bios7','bios9','firmware'].map(k=>k+': '+(bios[k]?'已导入':'缺少')).join(' · ');}
-$('#chooseBIOS').onclick=()=>$('#biosFiles').click();
-$('#biosFiles').onchange=async e=>{try{const bios=await dbGet('melon-bios')||{};for(const f of e.target.files){const name=f.name.toLowerCase().replace(/\.bin$/,'');const sizes={bios7:16384,bios9:4096,firmware:262144};if(!sizes[name]||f.size!==sizes[name])throw Error('请核对文件名和大小：'+f.name);bios[name]=new Uint8Array(await f.arrayBuffer());}await dbPut('melon-bios',bios);await refreshBIOS();}catch(err){toast(err.message);}e.target.value='';};
-$('#coreSelect').onchange=async e=>{const next=e.target.value;if(busy)return;controlsBusy(true);try{if(engine.loaded){engine.pause();await engine.save();}engine.stop();currentCore=next;gameId=null;$('#melonSetup').hidden=next!=='melonds';$('#resumeGame').disabled=true;$('#saveFile').accept=next==='melonds'?'.sav':'.dsv';$('#backupSave').textContent=next==='melonds'?'导出存档 .sav':'导出存档 .dsv';$('#saveStatus').textContent=next==='melonds'?'melonDS 独立存档，导入导出 .sav':'DeSmuME 存档，导入导出 .dsv';$('#gameStatus').textContent='内核已切换，请选择游戏或点击保留的游戏重新载入';await refreshBIOS();}catch(err){e.target.value=currentCore;toast(err.message);}finally{controlsBusy(false);refreshRecent();}};
 function downloadBytes(bytes,name,type='application/octet-stream'){const url=URL.createObjectURL(new Blob([bytes],{type})),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),15000);}
-function controlsBusy(value){busy=value;for(const id of ['chooseROM','recentROM','restoreSave','backupSave','coreSelect','chooseBIOS'])$('#'+id).disabled=value;}
+function controlsBusy(value){busy=value;for(const id of ['chooseROM','recentROM','restoreSave','backupSave'])$('#'+id).disabled=value;}
 async function refreshRecent(){try{const entry=await dbGet('recent');$('#recentROM').disabled=!entry||busy;$('#recentROM').textContent=entry?'继续：'+entry.name:'尚未保留离线游戏';$('#romStatus').textContent=entry?'离线游戏已保留：'+entry.name:'导入时可选择把游戏保留在此设备';}catch{$('#romStatus').textContent='此浏览器无法使用本地游戏存储';}}
 async function loadGame(file,keep=true,saveOverride){
  if(busy)return;controlsBusy(true);release();engine.pause();$('#gameStatus').textContent='正在读取游戏…';
  try{
   const id=await romIdentity(file);
   if(engine.loaded)await engine.save();
-  const save=saveOverride||await dbGet(saveKey(id));
+  const save=saveOverride||await dbGet('save:'+id);
   gameId=id;gameFile=file;
-  const bios=currentCore==='melonds'?await dbGet('melon-bios'):undefined;
-  await engine.load(file,save,{core:currentCore,bios});$('#gameTitle').textContent=file.name;
+  await engine.load(file,save);$('#gameTitle').textContent=file.name;
   if(keep){try{await dbPut('recent',{name:file.name,file});navigator.storage?.persist?.().catch(()=>{});$('#romStatus').textContent='离线游戏已保留：'+file.name;}catch{$('#romStatus').textContent='游戏可运行，但本地空间不足，未保留离线副本';toast('未能保留游戏，请下次重新选择文件');}}
   $('#gameStatus').textContent='已载入 · 游戏和存档仅在此设备处理';$('#resumeGame').disabled=false;
   $('#gameDialog').close();document.body.classList.remove('panel');editing=false;$('#move').setAttribute('aria-pressed','false');$('#focus').click();engine.resume();return true;
@@ -155,9 +149,9 @@ async function loadGame(file,keep=true,saveOverride){
 $('#chooseROM').onclick=()=>{engine.sound();$('#romFile').click();};
 $('#romFile').onchange=e=>{const f=e.target.files[0];if(f)loadGame(f,$('#keepROM').checked);e.target.value='';};
 $('#recentROM').onclick=async()=>{engine.sound();try{const r=await dbGet('recent');if(r)await loadGame(new File([r.file],r.name),false);}catch{toast('无法读取本地游戏，请重新导入');}};
-$('#backupSave').onclick=async()=>{try{if(!engine.loaded)throw Error('请先载入游戏');const b=await engine.save();if(!b.length)throw Error('尚无游戏存档，请先在游戏内保存');downloadBytes(b,gameFile.name.replace(/\.nds$/i,'')+(currentCore==='melonds'?'.sav':'.dsv'));toast('已导出游戏存档');}catch(e){toast(e.message);}};
+$('#backupSave').onclick=async()=>{try{if(!engine.loaded)throw Error('请先载入游戏');const b=await engine.save();if(!b.length)throw Error('尚无游戏存档，请先在游戏内保存');downloadBytes(b,gameFile.name.replace(/\.nds$/i,'')+'.dsv');toast('已导出游戏存档');}catch(e){toast(e.message);}};
 $('#restoreSave').onclick=()=>{if(!engine.loaded){toast('请先载入对应游戏');return;}$('#saveFile').click();};
-$('#saveFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{if(f.size<1||f.size>16777216)throw Error('存档尺寸不正确');const b=new Uint8Array(await f.arrayBuffer());const tail=new TextDecoder().decode(b.slice(-16));if(currentCore==='desmume'&&!tail.includes('DESMUME SAVE'))throw Error('请选择本站导出的 .dsv 存档');if(!confirm('将替换当前游戏的存档并重新载入。建议先导出旧存档。继续吗？'))return;if(await loadGame(gameFile,false,b)){await dbPut(saveKey(gameId),b);toast('存档已导入，需在游戏菜单读取进度');}}catch(err){toast(err.message);}};
+$('#saveFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{if(f.size<16||f.size>16777216)throw Error('存档尺寸不正确');const b=new Uint8Array(await f.arrayBuffer());const tail=new TextDecoder().decode(b.slice(-16));if(!tail.includes('DESMUME SAVE'))throw Error('请选择本站导出的 .dsv 存档');if(!confirm('将替换当前游戏的存档并重新载入。建议先导出旧存档。继续吗？'))return;if(await loadGame(gameFile,false,b)){await dbPut('save:'+gameId,b);toast('存档已导入，需在游戏菜单读取进度');}}catch(err){toast(err.message);}};
 $('#forgetROM').onclick=async()=>{if(!confirm('移除手机里保留的游戏文件？游戏存档和按键布局会保留。'))return;try{await dbDelete('recent');await refreshRecent();toast('离线游戏副本已移除');}catch{toast('移除失败，请重试');}};
 window.addEventListener('blur',()=>{if(engine.loaded){engine.pause();$('#gameStatus').textContent='已暂停，点击继续游戏';}});
 window.addEventListener('pagehide',()=>engine.pause());
