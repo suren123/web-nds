@@ -73,26 +73,7 @@ aside{bottom:auto;height:var(--app-height,100svh)}
  body.panel .panel-body{padding-right:max(18px,env(safe-area-inset-right,0px))}
 }
 
-/* Keep the wallpaper at the physical edges while the playable surface stays
-   inside the rounded corners and system gesture/camera insets. */
-@media(orientation:landscape){
- header{padding-left:max(12px,var(--game-safe-left));padding-right:max(12px,var(--game-safe-right))}
- nav button{min-height:40px}
- body.focus:not(.panel) main{padding:max(12px,var(--game-safe-top)) max(12px,var(--game-safe-right)) max(12px,var(--game-safe-bottom)) max(12px,var(--game-safe-left));background:#091d26}
- body.focus:not(.panel) .canvas-wrap{width:min(100%,calc((var(--app-height,100svh) - max(12px,var(--game-safe-top)) - max(12px,var(--game-safe-bottom))) * 874 / 402));height:auto;aspect-ratio:874/402;border-radius:18px;box-shadow:0 0 0 1px #31515c}
- body.panel.focus .canvas-wrap{border-radius:14px}
- body.focus #exitFocus{bottom:max(12px,var(--game-safe-bottom));right:max(12px,var(--game-safe-right));min-height:40px}
-}
-/* In portrait, keep the preview visible above a scrollable tuning sheet. */
-@media(orientation:portrait) and (max-width:700px){
- body.panel aside{top:50%;bottom:0;height:50%;width:100%;border-left:0;border-top:1px solid #42606b;border-radius:18px 18px 0 0;box-shadow:0 -16px 60px #0009}
- body.panel aside .panel-head{padding:14px 18px}
- body.panel aside .panel-body{padding:16px 18px max(24px,var(--game-safe-bottom))}
- body:not(.focus) nav button{min-height:44px}
-}
 .editor-intro{font-size:14px;line-height:1.5;color:#b8d0d6;margin:0 0 10px}
 .editor-actions{margin:0 0 12px}
 .editor-help{margin:0 0 14px;color:#a7c5ce}
 .editor-help p{margin-bottom:0}
-.dialog-notice{padding:10px 12px;border-radius:9px;background:#254453;color:#f1f6e9;border:1px solid #91b3bb}
-#fpsOverlay{top:auto;right:auto;bottom:10px;left:50%;transform:translateX(-50%)}

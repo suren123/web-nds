@@ -1,10 +1,10 @@
-import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa8';
-import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa8';
-import {installViewport} from './viewport.mjs?v=0.0.1-pwa8';
-import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa8';
-import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa8';
-import {dbGet,dbPut,dbPutMany,dbDelete,romIdentity,legacyRomIdentity} from './storage.mjs?v=0.0.1-pwa8';
-import {W,H,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,held,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa8';
+import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa9';
+import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa9';
+import {installViewport} from './viewport.mjs?v=0.0.1-pwa9';
+import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa9';
+import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa9';
+import {dbGet,dbPut,dbPutMany,dbDelete,romIdentity,legacyRomIdentity} from './storage.mjs?v=0.0.1-pwa9';
+import {W,H,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,held,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa9';
 const $=s=>document.querySelector(s),board=$('#board'),STORAGE='court-touch-layout-v1',controlLayers=new Map();
 let ctx=board.getContext('2d');
 // Keep backing buffers independent of Safari's animated viewport. CSS scales the canvas.
@@ -18,7 +18,7 @@ try{const saved=localStorage.getItem(STORAGE);if(saved){layoutRecovery=localStor
 
 const names={dpad:'圆形摇杆',face:'ABXY',comboA:'自定义 1',comboB:'自定义 2',custom3:'自定义 3',custom4:'自定义 4',l:'L',r:'R',a:'A',b:'B',x:'X',y:'Y',menu:'MENU',select:'SELECT',start:'START',swap:'换屏键',main:'中央大屏',mini:'左上小屏',边界:'画布边界'};
 const inputNames={left:'左',right:'右',up:'上',down:'下',reverseScreens:'换屏',menu:'菜单'};
-function toast(t){const inDialog=$('#gameDialog').open,note=$('#dialogNotice');if(inDialog){note.textContent=t;note.hidden=false;}else{$('#toast').textContent=t;$('#toast').classList.add('show');}clearTimeout(toastTimer);toastTimer=setTimeout(()=>{note.hidden=true;$('#toast').classList.remove('show');},4000);}
+function toast(t){$('#toast').textContent=t;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),2600);}
 function remember(){history.push(clone(state));if(history.length>40)history.shift();$('#undo').disabled=false;}
 function flushLayout(){clearTimeout(saveTimer);try{normalizeGeometry(state);const checked=validState(state);localStorage.setItem(STORAGE,JSON.stringify(checked));$('#saved').textContent='已自动保存到此浏览器';return true;}catch{$('#saved').textContent='浏览器无法保存，请导出布局备份';return false;}}
 function save(){normalizeGeometry(state);clearTimeout(saveTimer);saveTimer=setTimeout(flushLayout,180);}
@@ -30,7 +30,7 @@ function swap(){remember();release();state.hideBottom=false;state.swapped=!state
 function syncEditMode(){$('#move').setAttribute('aria-pressed',editing);$('#editPositions').setAttribute('aria-pressed',editing);$('#editPositions').textContent=editing?'停止拖动':'拖动位置';}
 let panelReturnFocus;
 function activatePanel(){panelReturnFocus=document.activeElement;syncPanelAccess();$('#selected').focus?.({preventScroll:true});}
-function syncPanelAccess(){const open=document.body.classList.contains('panel');document.querySelector('header').inert=false;$('#workspace').inert=false;$('#panel').setAttribute('aria-modal','false');$('#open').setAttribute('aria-pressed',open?'true':'false');}
+function syncPanelAccess(){const portrait=window.matchMedia?.('(orientation:portrait)').matches??false,open=document.body.classList.contains('panel');document.querySelector('header').inert=open&&portrait;$('#workspace').inert=open&&portrait;$('#panel').setAttribute('aria-modal',portrait?'true':'false');$('#open').setAttribute('aria-pressed',open?'true':'false');}
 function deactivatePanel(){document.querySelector('header').inert=false;$('#workspace').inert=false;$('#open').setAttribute('aria-pressed','false');panelReturnFocus?.focus?.({preventScroll:true});}
 window.addEventListener('resize',()=>{if(document.body.classList.contains('panel'))syncPanelAccess();});
 function openPanel(){release();if(engine.running){engine.pause();resumeAfterPanel=true;}document.body.classList.add('panel');$('#pauseGame').textContent=engine.loaded?'完成并继续游戏':'完成并选择游戏';syncControls();syncEditMode();activatePanel();}
@@ -85,7 +85,6 @@ function updateActive(){if(editing)return;active=held(state,pointers.values());f
 function circle(x,y,r,fill,stroke){ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1.5;ctx.stroke();}}
 function round(x,y,w,h,r,fill,stroke){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1;ctx.stroke();}}
 function text(t,x,y,size=12,color='#e9f3ed',align='center',weight=500){ctx.fillStyle=color;ctx.font=`${weight} ${size}px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif`;ctx.textAlign=align;ctx.textBaseline='middle';ctx.fillText(t,x,y);}
-function legibleControlLabel(r){if(r.kind==='dpad')return;const cx=r.x+r.width/2,cy=r.y+r.height/2,draw=(label,y,size)=>{ctx.font=`700 ${size}px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineWidth=Math.max(2,size*.17);ctx.lineJoin='round';ctx.strokeStyle='#061b24';ctx.fillStyle='#f7faf5';ctx.strokeText(label,cx,y);ctx.fillText(label,cx,y);};ctx.save();if(r.kind==='custom'&&!r.customLabel){const labels=r.inputs.map(k=>k.toUpperCase());if(labels.length===3){draw(labels.slice(0,2).join('+'),cy-r.height*.15,r.width*.18);draw(labels[2],cy+r.height*.18,r.width*.28);}else draw(labels.length<=2?labels.join('+')||'未设置':'组合',cy,Math.min(18,r.width*.25));}else{const label=r.customLabel||r.label;draw(label,cy,r.customLabel?Math.min(16,r.width/Math.max(3,label.length*.65)):r.kind==='face'?Math.min(26,r.width/Math.max(2,label.length*.65)):['l','r'].includes(r.id)?21:12);}ctx.restore();}
 let showFPS=false,lastFPS=null,lastFPSTime=0,lastMeterLabel=0;const frameMeter=new FrameMeter();
 try{showFPS=localStorage.getItem('web-nds-show-fps')==='true';}catch{}
 $('#showFPS').checked=showFPS;$('#fpsOverlay').hidden=!showFPS;
@@ -120,7 +119,7 @@ function draw(){
    circle(cx+vx*factor,cy+vy*factor+3,R*.36,'#061b24');circle(cx+vx*factor,cy+vy*factor,R*.36,on?'#74b8c5':'#3d6674',on?'#c4ec72':'#8db1ba');
   }else{ctx.save();const radius=['face','custom'].includes(r.kind)?r.width/2:12;round(r.x,r.y+3,r.width,r.height,radius,'#071c25');round(r.x,r.y,r.width,r.height,radius,color,on?'#e3ffbb':isCombo?null:'#2c5260');if(isCombo)drawCustomLabel(r,ink);else text(r.customLabel||r.label,r.x+r.width/2,r.y+r.height/2,r.kind==='face'?Math.min(26,r.width/Math.max(2,(r.customLabel||r.label).length*.65)):['l','r'].includes(r.id)?21:12,ink,undefined,700);if(on){ctx.strokeStyle='#e3ffbb';ctx.lineWidth=2;ctx.beginPath();ctx.roundRect(r.x-2,r.y-2,r.width+4,r.height+4,radius+2);ctx.stroke();}ctx.restore();}
   layer.key=layerKey;}
-  ctx=mainContext;ctx.save();ctx.globalAlpha=state.controlsOpacity/100;ctx.drawImage(layer.canvas,r.x-pad,r.y-pad,lw,lh);ctx.restore();legibleControlLabel(r);
+  ctx=mainContext;ctx.save();ctx.globalAlpha=state.controlsOpacity/100;ctx.drawImage(layer.canvas,r.x-pad,r.y-pad,lw,lh);ctx.restore();
  }
  if(targets||editing){const bad=new Set(conflicts(state).flat());ctx.setLineDash([5,4]);for(const r of all){const f=expanded(r);ctx.fillStyle=bad.has(r.id)?'#ff9b6220':'#8ad6e80d';if(['dpad','face','custom'].includes(r.kind)){ctx.beginPath();ctx.arc(r.x+r.width/2,r.y+r.height/2,f.width/2,0,Math.PI*2);ctx.fill();}else ctx.fillRect(f.x,f.y,f.width,f.height);ctx.strokeStyle=bad.has(r.id)?'#ffb17f':'#8ad6e8';ctx.lineWidth=1;if(['dpad','face','custom'].includes(r.kind)){ctx.beginPath();ctx.arc(r.x+r.width/2,r.y+r.height/2,f.width/2,0,Math.PI*2);ctx.stroke();}else ctx.strokeRect(f.x,f.y,f.width,f.height);}ctx.setLineDash([]);}
  if(editing||document.body.classList.contains('panel')){const chosen=all.filter(r=>r.id===selected||multi.has(r.id)).concat(screens(state).filter(r=>r.id===selected));for(const r of chosen){ctx.strokeStyle='#c4ec72';ctx.lineWidth=2;if(['dpad','face','custom'].includes(r.kind)){ctx.beginPath();ctx.arc(r.x+r.width/2,r.y+r.height/2,r.width/2+5,0,Math.PI*2);ctx.stroke();}else ctx.strokeRect(r.x-5,r.y-5,r.width+10,r.height+10);}text(editing?multiMode?'多选模式 · 点按需要排列的按键':'拖动模式 · 拖动按键或屏幕':'点按选择 · 点击按键后调整',W/2,13,10,'#c4ec72');}
@@ -136,7 +135,7 @@ const engine=new NDSEngine({
  onStatus:t=>{$('#gameStatus').textContent=t;},onError:t=>{$('#gameStatus').textContent=t;if(engine.faulted){release();$('#resumeGame').disabled=true;$('#gameStatus').textContent=t+'；请重新载入游戏，可先导出最近存档';}toast(t);},
  onFPS:n=>{if(Number.isFinite(n)){lastFPS=n;lastFPSTime=performance.now();}}
 });
-function openGame(){release();engine.pause();$('#gameDialog').showModal();$('#resumeGame').disabled=!engine.loaded;$('#backupSave').disabled=!gameId;$('#restoreSave').disabled=!engine.loaded;dataManager.refresh();}
+function openGame(){release();engine.pause();$('#gameDialog').showModal();$('#resumeGame').disabled=!engine.loaded;dataManager.refresh();}
 $('#gameOpen').onclick=()=>{if(document.body.classList.contains('panel'))$('#close').click();openGame();};
 $('#gameClose').onclick=()=>$('#gameDialog').close();
 $('#gameDialog').addEventListener('close',()=>{release();resumeIfAllowed();});
@@ -147,7 +146,7 @@ $('#mute').onchange=e=>{engine.setMuted(e.target.checked);if(!e.target.checked)e
 function downloadBytes(bytes,name,type='application/octet-stream'){const url=URL.createObjectURL(new Blob([bytes],{type})),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),15000);}
 function controlsBusy(value){busy=value;for(const id of ['chooseROM','recentROM','restoreSave','backupSave','resumeGame','gameClose','forgetROM','importAll','exportAll','updateApp'])$('#'+id).disabled=value;if(!value){$('#resumeGame').disabled=!engine.loaded;$('#restoreSave').disabled=!engine.loaded;}}
 $('#gameDialog').addEventListener('cancel',e=>{if(busy)e.preventDefault();});
-async function refreshRecent(){try{const entry=await dbGet('recent');$('#recentROM').disabled=!entry||busy;$('#forgetROM').disabled=!entry||busy;$('#recentROM').textContent=entry?'重新载入：'+entry.name:'尚未保留离线游戏';$('#romStatus').textContent=entry?'离线游戏已保留：'+entry.name:'导入时可选择把游戏保留在此设备';}catch{$('#forgetROM').disabled=true;$('#romStatus').textContent='此浏览器无法使用本地游戏存储';}}
+async function refreshRecent(){try{const entry=await dbGet('recent');$('#recentROM').disabled=!entry||busy;$('#recentROM').textContent=entry?'继续：'+entry.name:'尚未保留离线游戏';$('#romStatus').textContent=entry?'离线游戏已保留：'+entry.name:'导入时可选择把游戏保留在此设备';}catch{$('#romStatus').textContent='此浏览器无法使用本地游戏存储';}}
 async function loadGame(file,keep=true,saveOverride){
  if(busy)return;controlsBusy(true);release();engine.pause();$('#gameStatus').textContent='正在读取游戏…';
  try{
@@ -176,7 +175,7 @@ window.addEventListener('pagehide',()=>{backgroundPaused=true;flushLayout();rele
 document.addEventListener('visibilitychange',()=>{if(document.hidden){backgroundPaused=true;flushLayout();release();engine.pause();}else if(engine.loaded){engine.sound();if(!$('#gameDialog').open)openGame();}});
 window.addEventListener('pageshow',()=>{if(engine.loaded&&!document.hidden&&!engine.muted)engine.sound();});
 board.addEventListener('pointerdown',()=>{if(engine.loaded&&!engine.muted&&!$('#gameDialog').open)engine.sound();if(engine.loaded&&!engine.running&&!editing&&!$('#gameDialog').open&&!document.body.classList.contains('panel')){backgroundPaused=false;resumeIfAllowed();}});
-const BUILD='0.0.1-pwa8';
+const BUILD='0.0.1-pwa9';
 let swRegistration,allowUpdateReload=false;
 function askWorker(worker,message){return new Promise((resolve,reject)=>{if(!worker){reject(Error('离线服务尚未准备好'));return;}const channel=new MessageChannel(),timer=setTimeout(()=>{channel.port1.close();reject(Error('离线服务响应超时'));},30000);channel.port1.onmessage=({data})=>{clearTimeout(timer);channel.port1.close();resolve(data);};worker.postMessage(message,[channel.port2]);});}
 async function registration(){if(!('serviceWorker' in navigator))throw Error('此浏览器不支持离线缓存');return swRegistration||=await navigator.serviceWorker.register('sw.js',{updateViaCache:'none'});}
@@ -220,4 +219,5 @@ function refreshControlList(){
 $('#addControl').onclick=()=>{if(state.buttons.filter(b=>isCustom(b.id)).length>=32){toast('最多 32 个自定义键');return;}try{let n=5;while(state.buttons.some(b=>b.id==='custom'+n))n++;const size=state.circleSize,id='custom'+n;const frame={id,kind:'custom',width:size,height:size,padding:4,x:W-size-16,y:H-size-16};const position=findFreePosition(state,frame);remember();state.buttons.push({id,label:'未设置',customLabel:'',inputs:[],...position,width:size,height:size,padding:4,opacity:state.controlsOpacity});selected=id;updated();syncControls();toast('已新增圆键，请设置名称、输入组合和位置');}catch(e){toast(e.message);}};
 $('#deleteControl').onclick=()=>{if(!isCircle(selected))return;remember();state.faces=state.faces.filter(b=>b.id!==selected);state.buttons=state.buttons.filter(b=>b.id!==selected);controlLayers.delete(selected);multi.delete(selected);selected='dpad';updated();syncControls();toast('已删除，可撤销恢复');};
 
+document.addEventListener('keydown',e=>{if(e.key!=='Tab'||!document.body.classList.contains('panel')||!window.matchMedia?.('(orientation:portrait)').matches)return;const controls=[...($('#panel').querySelectorAll?.('button:not([disabled]),input,select,textarea')||[])].filter(el=>!el.hidden&&el.getClientRects?.().length);if(!controls.length)return;const first=controls[0],last=controls.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}});
 syncControls();$('#undo').disabled=!history.length;requestAnimationFrame(draw);refreshRecent();offlineStatus();if(layoutNotice)toast(layoutNotice);
