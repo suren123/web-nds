@@ -1,9 +1,9 @@
-import {FrameMeter} from './frame-meter.mjs?v=0.0.1-frame3';
-import {installViewport} from './viewport.mjs?v=0.0.1-frame3';
-import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls} from './editor.mjs?v=0.0.1-frame3';
+import {FrameMeter} from './frame-meter.mjs?v=0.0.1-controls4';
+import {installViewport} from './viewport.mjs?v=0.0.1-controls4';
+import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls} from './editor.mjs?v=0.0.1-controls4';
 import {NDSEngine} from './emulator.mjs';
 import {dbGet,dbPut,dbDelete,romIdentity} from './storage.mjs';
-import {W,H,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,held,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE} from './layout.mjs?v=0.0.1-frame3';
+import {W,H,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,held,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle} from './layout.mjs?v=0.0.1-controls4';
 const $=s=>document.querySelector(s),board=$('#board'),STORAGE='court-touch-layout-v1',controlLayers=new Map();
 let ctx=board.getContext('2d');
 // Keep backing buffers independent of Safari's animated viewport. CSS scales the canvas.
@@ -20,7 +20,7 @@ function remember(){history.push(clone(state));if(history.length>40)history.shif
 function save(){clearTimeout(saveTimer);saveTimer=setTimeout(()=>{try{localStorage.setItem(STORAGE,JSON.stringify(state));$('#saved').textContent='已自动保存到此浏览器';}catch{$('#saved').textContent='浏览器无法保存，请导出布局备份';}},180);}
 function check(){const c=conflicts(state);$('#warning').hidden=!c.length;$('#warning').textContent=c.length?'触控区有重叠或越界：'+c.slice(0,4).map(([a,b])=>(names[a]||a)+' / '+(names[b]||b)).join('、')+'。画布外的部分不会响应；按键之间重叠时可调整间距。':'';return c;}
 function release(){engine?.setInput(new Set(),null);pointers.clear();keys.clear();active.clear();drag=null;guides=[];$('#live').textContent='等待按键';}
-function updated(){release();$('#hideBottom').textContent=state.hideBottom?'显示下屏':'隐藏下屏';save();check();updateReadout();}
+function updated(){if(!objectFor(state,selected))selected='dpad';release();$('#hideBottom').textContent=state.hideBottom?'显示下屏':'隐藏下屏';save();check();updateReadout();}
 function swap(){remember();release();state.hideBottom=false;state.swapped=!state.swapped;$('#hideBottom').textContent='隐藏下屏';save();toast(state.swapped?'下屏放大，触控区域已移到大屏':'上屏放大，触控区域已移到小屏');}
 function openPanel(){release();if(engine.running){engine.pause();resumeAfterPanel=true;}document.body.classList.add('panel');syncControls();}
 $('#open').onclick=openPanel;$('#exitFocus').onclick=()=>{document.body.classList.remove('focus');if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});openPanel();};
@@ -36,7 +36,7 @@ $('#undo').onclick=()=>{if(!history.length){toast('还没有可撤销的调整')
 document.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>{remember();state=clone(DEFAULT);if(b.dataset.preset==='large'){state.dpad={x:60,y:214,size:160,padding:0,opacity:100};state.faces.forEach(f=>{f.x+=2;f.y+=2;f.size=58;f.padding=0;});}updated();syncControls();toast('已切换预设，可用“撤销调整”恢复');});
 const getObject=()=>objectFor(state,selected);
 function fields(){if(selected==='dpad')return[['size','摇杆直径',48,200],['padding','触控半径外扩',0,64],['x','水平位置',0,W],['y','垂直位置',0,H]];
- if(['a','b','x','y',...CUSTOM_IDS].includes(selected))return[['circleSize','八个圆键直径',24,96],['padding','触控外扩（每边）',0,32],['x','水平位置',0,W],['y','垂直位置',0,H]];
+ if(isCircle(selected))return[['circleSize','圆键统一直径',24,96],['padding','触控外扩（每边）',0,32],['x','水平位置',0,W],['y','垂直位置',0,H]];
  if(['main','mini'].includes(selected))return[['width','画面宽度（保持 4:3）',80,500],['x','水平位置',0,W],['y','垂直位置',0,H]];
  return [['width','按钮宽度',36,240],['height','按钮高度',24,100],['padding','触控外扩（每边）',0,30],['x','水平位置',0,W],['y','垂直位置',0,H]];}
 function fieldValue(key){return key==='circleSize'?state.circleSize:getObject()[key];}
@@ -46,15 +46,15 @@ function setValue(key,n,min,max){const o=getObject();if(!Number.isFinite(n))retu
  else{if(selected==='dpad'&&key==='size'){const delta=n-o.size;o.x-=delta/2;o.y-=delta/2;}o[key]=n;}
  updated();syncControlValues();}
 function syncControlValues(){$('#allOpacity').value=state.controlsOpacity;$('#allOpacityValue').textContent=state.controlsOpacity+'%';const o=getObject();for(const [key]of fields()){const el=$('#c-'+key),nu=$('#n-'+key);if(el)el.value=fieldValue(key);if(nu)nu.value=fieldValue(key);}updateReadout();}
-function syncControls(){const container=$('#controls');container.replaceChildren();$('#selected').value=selected;
+function syncControls(){refreshControlList();const container=$('#controls');container.replaceChildren();$('#selected').value=selected;
  for(const [key,label,min,max]of fields()){
   const wrap=document.createElement('div');wrap.className='control';const head=document.createElement('div');head.className='control-head';const lab=document.createElement('label');lab.textContent=label;lab.htmlFor='c-'+key;head.append(lab);const stepper=document.createElement('div');stepper.className='stepper';
   const dec=document.createElement('button');dec.textContent='−';dec.setAttribute('aria-label',label+'减一');const inc=document.createElement('button');inc.textContent='+';inc.setAttribute('aria-label',label+'加一');const num=document.createElement('input');num.type='number';num.id='n-'+key;num.min=min;num.max=max;num.step=1;num.inputMode='numeric';num.setAttribute('aria-label',label+'数值');
   stepper.append(dec,num,inc);head.append(stepper);const range=document.createElement('input');range.type='range';range.id='c-'+key;range.min=min;range.max=max;range.step=1;range.setAttribute('aria-label',label);
   range.addEventListener('pointerdown',remember);range.addEventListener('keydown',e=>{if(!e.repeat)remember();});range.oninput=e=>setValue(key,+e.target.value,min,max);num.onfocus=remember;num.onchange=e=>{setValue(key,Number(e.target.value),min,max);syncControlValues();};dec.onclick=()=>{remember();setValue(key,fieldValue(key)-1,min,max);};inc.onclick=()=>{remember();setValue(key,fieldValue(key)+1,min,max);};wrap.append(head,range);container.append(wrap);
  }syncControlValues();syncEditor();check();}
-function updateReadout(){const o=getObject();let description;if(selected==='dpad')description=`摇杆直径 ${o.size} · 圆形触控直径 ${o.size+2*o.padding}`;else if(['a','b','x','y',...CUSTOM_IDS].includes(selected))description=`圆键直径 ${state.circleSize} · 圆形触控直径 ${state.circleSize+2*o.padding} · 八键大小同步`;else if(['main','mini'].includes(selected))description=`画面 ${o.width} × ${o.width*.75} · 比例 4:3`;else description=`可见 ${o.width} × ${o.height} · ${['l','r'].includes(selected)?'L / R':'顶部四键'}大小同步`;$('#sizeReadout').textContent=description;}
-function exportData(){return {app:'Web NDS',version:3,referenceSize:{width:W,height:H},device:'iPhone 17 Pro landscape',savedAt:new Date().toISOString(),layout:state,deltaMapping:deltaMapping(state),warnings:conflicts(state),note:'网页布局参数；摇杆使用圆形触控。deltaMapping 仅作位置尺寸参考，不包含网页摇杆的圆形触控逻辑。'};}
+function updateReadout(){const o=getObject();let description;if(selected==='dpad')description=`摇杆直径 ${o.size} · 圆形触控直径 ${o.size+2*o.padding}`;else if(isCircle(selected))description=`圆键直径 ${state.circleSize} · 圆形触控直径 ${state.circleSize+2*o.padding} · 圆键大小同步`;else if(['main','mini'].includes(selected))description=`画面 ${o.width} × ${o.width*.75} · 比例 4:3`;else description=`可见 ${o.width} × ${o.height} · ${['l','r'].includes(selected)?'L / R':'顶部四键'}大小同步`;$('#sizeReadout').textContent=description;}
+function exportData(){return {app:'Web NDS',version:4,referenceSize:{width:W,height:H},device:'iPhone 17 Pro landscape',savedAt:new Date().toISOString(),layout:state,deltaMapping:deltaMapping(state),warnings:conflicts(state),note:'网页布局参数；摇杆使用圆形触控。deltaMapping 仅作位置尺寸参考，不包含网页摇杆的圆形触控逻辑。'};}
 function json(){return JSON.stringify(exportData(),null,2);}
 $('#download').onclick=()=>{const blob=new Blob([json()],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Web-NDS-layout.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);toast('已导出；可把 JSON 文件发回聊天');};
 $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(json());toast('已复制完整布局参数');}catch{const t=$('#fallback');t.hidden=false;t.value=json();t.focus();t.select();toast('请长按下方文本框，选择全选并复制');}};
@@ -80,7 +80,8 @@ $('#showFPS').checked=showFPS;$('#fpsOverlay').hidden=!showFPS;
 $('#showFPS').onchange=e=>{showFPS=e.target.checked;$('#fpsOverlay').hidden=!showFPS;try{localStorage.setItem('web-nds-show-fps',String(showFPS));}catch{toast('无法保存帧率开关设置');}};
 function draw(){
  const now=performance.now(),meter=frameMeter.sample(engine.framesReceived,now,engine.loaded&&engine.running);
- if(showFPS&&(now-lastMeterLabel>250||!engine.running)){const workerFPS=lastFPS!==null&&now-lastFPSTime<5000?lastFPS.toFixed(0):'—';const label=!engine.loaded?'画面 — · 游戏 —':!engine.running?'已暂停':`画面 ${meter.fps??'—'} · 游戏 ${workerFPS}`+(meter.stalls?' · 卡顿 '+meter.stalls:'');if($('#fpsOverlay').textContent!==label)$('#fpsOverlay').textContent=label;lastMeterLabel=now;}
+ if(showFPS&&(now-lastMeterLabel>250||!engine.running)){const label=!engine.loaded?'FPS —':!engine.running?'已暂停':`FPS ${meter.fps??'—'}`;if($('#fpsOverlay').textContent!==label)$('#fpsOverlay').textContent=label;lastMeterLabel=now;}
+ if(engine.loaded&&engine.running)$('#fps').textContent=`FPS ${meter.fps??'—'}`;
 
  const box=board.getBoundingClientRect();ctx.setTransform(board.width/W,0,0,board.height/H,0,0);scale=box.width/W;const scaleText='显示比例 '+Math.round(scale*100)+'%';if($('#scale').textContent!==scaleText)$('#scale').textContent=scaleText;
  ctx.fillStyle='#102a35';ctx.fillRect(0,0,W,H);ctx.strokeStyle='#1c3d48';ctx.lineWidth=1;for(let x=-H;x<W;x+=48){ctx.beginPath();ctx.moveTo(x,H);ctx.lineTo(x+H,0);ctx.stroke();}
@@ -104,7 +105,7 @@ function draw(){
    if(finger){vx=(finger.x-cx)/R;vy=(finger.y-cy)/R;}const len=Math.hypot(vx,vy),factor=len?Math.min(1,len)*R*.52/len:0;
    for(const [dx,dy]of [[0,-1],[1,0],[0,1],[-1,0]])circle(cx+dx*R*.88,cy+dy*R*.88,2,'#88adb7');
    circle(cx+vx*factor,cy+vy*factor+3,R*.36,'#061b24');circle(cx+vx*factor,cy+vy*factor,R*.36,on?'#74b8c5':'#3d6674',on?'#c4ec72':'#8db1ba');
-  }else{ctx.save();const radius=['face','custom'].includes(r.kind)?r.width/2:12;round(r.x,r.y+3,r.width,r.height,radius,'#071c25');round(r.x,r.y,r.width,r.height,radius,color,on?'#e3ffbb':isCombo?null:'#2c5260');if(isCombo)drawCustomLabel(r);else text(r.label,r.x+r.width/2,r.y+r.height/2,r.kind==='face'?26:['l','r'].includes(r.id)?21:12,'#e9f3ed',undefined,700);if(on){ctx.strokeStyle='#e3ffbb';ctx.lineWidth=2;ctx.beginPath();ctx.roundRect(r.x-2,r.y-2,r.width+4,r.height+4,radius+2);ctx.stroke();}ctx.restore();}
+  }else{ctx.save();const radius=['face','custom'].includes(r.kind)?r.width/2:12;round(r.x,r.y+3,r.width,r.height,radius,'#071c25');round(r.x,r.y,r.width,r.height,radius,color,on?'#e3ffbb':isCombo?null:'#2c5260');if(isCombo)drawCustomLabel(r);else text(r.customLabel||r.label,r.x+r.width/2,r.y+r.height/2,r.kind==='face'?Math.min(26,r.width/Math.max(2,(r.customLabel||r.label).length*.65)):['l','r'].includes(r.id)?21:12,'#e9f3ed',undefined,700);if(on){ctx.strokeStyle='#e3ffbb';ctx.lineWidth=2;ctx.beginPath();ctx.roundRect(r.x-2,r.y-2,r.width+4,r.height+4,radius+2);ctx.stroke();}ctx.restore();}
   layer.key=layerKey;}
   ctx=mainContext;ctx.save();ctx.globalAlpha=state.controlsOpacity/100;ctx.drawImage(layer.canvas,r.x-pad,r.y-pad,lw,lh);ctx.restore();
  }
@@ -118,7 +119,7 @@ let gameId=null,gameFile=null,busy=false,resumeAfterPanel=false;
 const engine=new NDSEngine({
  onSave:async bytes=>{if(!gameId)return;await dbPut('save:'+gameId,bytes);$('#saveStatus').textContent='游戏存档已保存在此设备 · '+new Date().toLocaleTimeString();},
  onStatus:t=>{$('#gameStatus').textContent=t;},onError:t=>{$('#gameStatus').textContent=t;toast(t);},
- onFPS:n=>{if(Number.isFinite(n)){lastFPS=n;lastFPSTime=performance.now();$('#fps').textContent='游戏 '+n.toFixed(0)+' FPS';}}
+ onFPS:n=>{if(Number.isFinite(n)){lastFPS=n;lastFPSTime=performance.now();}}
 });
 function openGame(){release();engine.pause();$('#gameDialog').showModal();$('#resumeGame').disabled=!engine.loaded;}
 $('#gameOpen').onclick=openGame;
@@ -173,23 +174,34 @@ $('#updateApp').onclick=async()=>{try{if(engine.loaded){if(!confirm('更新会�
 
 $('#hideBottom').textContent=state.hideBottom?'显示下屏':'隐藏下屏';
 
-function drawCustomLabel(r){const cx=r.x+r.width/2,cy=r.y+r.height/2,color='#102a35';if(r.customLabel){text(r.customLabel,cx,cy,Math.min(16,r.width/Math.max(3,r.customLabel.length*.65)),color,undefined,700);return;}const labels=r.inputs.map(k=>k.toUpperCase());if(labels.length===3){text(labels.slice(0,2).join('+'),cx,cy-r.height*.15,r.width*.18,color,undefined,700);text(labels[2],cx,cy+r.height*.18,r.width*.28,color,undefined,700);}else if(labels.length<=2){text(labels.join('+')||'未设置',cx,cy,labels.length?Math.min(18,r.width/(labels.join('+').length*.65)):12,color,undefined,700);}else{text('组合 '+(CUSTOM_IDS.indexOf(r.id)+1),cx,cy-6,12,color,undefined,700);text(labels.length+' 键',cx,cy+10,11,color);}}
+function drawCustomLabel(r){const cx=r.x+r.width/2,cy=r.y+r.height/2,color='#102a35';if(r.customLabel){text(r.customLabel,cx,cy,Math.min(16,r.width/Math.max(3,r.customLabel.length*.65)),color,undefined,700);return;}const labels=r.inputs.map(k=>k.toUpperCase());if(labels.length===3){text(labels.slice(0,2).join('+'),cx,cy-r.height*.15,r.width*.18,color,undefined,700);text(labels[2],cx,cy+r.height*.18,r.width*.28,color,undefined,700);}else if(labels.length<=2){text(labels.join('+')||'未设置',cx,cy,labels.length?Math.min(18,r.width/(labels.join('+').length*.65)):12,color,undefined,700);}else{text('组合',cx,cy-6,12,color,undefined,700);text(labels.length+' 键',cx,cy+10,11,color);}}
 function syncSelection(){$('#selectionCount').textContent='已选 '+multi.size+' 个按键';$('#multiSelect').setAttribute('aria-pressed',multiMode);for(const el of document.querySelectorAll('[data-select-control]'))el.checked=multi.has(el.dataset.selectControl);}
 function syncEditor(){
  $('#gridEnabled').checked=state.editor.grid;$('#snapEnabled').checked=state.editor.snap;$('#gridStep').value=state.editor.gridSize;
- const isCustom=CUSTOM_IDS.includes(selected);$('#customEditor').hidden=!isCustom;
- if(isCustom){const b=getObject();$('#customName').value=b.customLabel||'';$('#combinationReadout').textContent=b.inputs.length?'同时按住：'+b.inputs.map(k=>k.toUpperCase()).join(' + '):'尚未设置，游戏中不会触发输入';for(const box of document.querySelectorAll('[data-combo-input]'))box.checked=b.inputs.includes(box.dataset.comboInput);}
- syncSelection();
+ const editable=isCircle(selected);$('#customEditor').hidden=!editable;
+ if(editable){const b=getObject();$('#customName').value=b.customLabel||'';$('#combinationReadout').textContent=(b.inputs||[b.id]).length?'同时按住：'+(b.inputs||[b.id]).map(k=>k.toUpperCase()).join(' + '):'尚未设置，游戏中不会触发输入';for(const box of document.querySelectorAll('[data-combo-input]'))box.checked=(b.inputs||[b.id]).includes(box.dataset.comboInput);}
+ $('#deleteControl').disabled=!isCircle(selected);syncSelection();
 }
 for(const [id,key]of [['gridEnabled','grid'],['snapEnabled','snap']])$('#'+id).onchange=e=>{remember();state.editor[key]=e.target.checked;save();};
 $('#gridStep').onchange=e=>{remember();state.editor.gridSize=Math.max(4,Math.min(32,Number(e.target.value)||8));save();};
-$('#customName').onchange=e=>{if(!CUSTOM_IDS.includes(selected))return;remember();getObject().customLabel=e.target.value.trim().slice(0,8);updated();syncEditor();};
-for(const box of document.querySelectorAll('[data-combo-input]'))box.onchange=()=>{if(!CUSTOM_IDS.includes(selected))return;remember();const b=getObject();b.inputs=ASSIGNABLE.filter(k=>document.querySelector('[data-combo-input="'+k+'"]').checked);b.label=b.inputs.map(k=>k.toUpperCase()).join(' + ')||'未设置';updated();syncEditor();};
+$('#customName').onchange=e=>{if(!isCircle(selected))return;remember();getObject().customLabel=e.target.value.trim().slice(0,8);updated();refreshControlList();$('#selected').value=selected;syncEditor();};
+for(const box of document.querySelectorAll('[data-combo-input]'))box.onchange=()=>{if(!isCircle(selected))return;remember();const b=getObject();b.inputs=ASSIGNABLE.filter(k=>document.querySelector('[data-combo-input="'+k+'"]').checked);b.label=b.inputs.map(k=>k.toUpperCase()).join(' + ')||'未设置';updated();refreshControlList();$('#selected').value=selected;syncEditor();};
 $('#multiSelect').onclick=()=>{multiMode=!multiMode;if(multiMode){editing=true;release();engine.pause();$('#move').setAttribute('aria-pressed','true');}syncSelection();};
 for(const box of document.querySelectorAll('[data-select-control]'))box.onchange=()=>{if(box.checked)multi.add(box.dataset.selectControl);else multi.delete(box.dataset.selectControl);syncSelection();};
-$('#selectEight').onclick=()=>{multi=new Set(['a','b','x','y',...CUSTOM_IDS]);syncSelection();};
+$('#selectEight').onclick=()=>{multi=new Set(rects(state).filter(r=>isCircle(r.id)).map(r=>r.id));syncSelection();};
 $('#clearSelection').onclick=()=>{multi.clear();syncSelection();};
 for(const button of document.querySelectorAll('[data-align]'))button.onclick=()=>{try{const draft=clone(state);alignControls(draft,[...multi],button.dataset.align);remember();state=draft;updated();syncControls();}catch(e){toast(e.message);}};
-$('#eightRows').onclick=()=>{remember();arrangeEight(state);updated();syncControls();toast('八键已排成两行，可撤销');};
+$('#eightRows').onclick=()=>{try{const draft=clone(state);arrangeEight(draft);remember();state=draft;updated();syncControls();toast('圆键已排列，可撤销');}catch(e){toast(e.message);}};
 $('#editPositions').onclick=()=>{editing=!editing;multiMode=false;release();engine.pause();$('#move').setAttribute('aria-pressed',editing);syncSelection();};
+
+
+function refreshControlList(){
+ const list=$('#selected');list.replaceChildren();
+ for(const r of [...rects(state),...screens({...state,hideBottom:false})]){const o=document.createElement('option');o.value=r.id;o.textContent=r.customLabel||r.label||names[r.id]||r.id;list.append(o);}
+ const group=$('#controlSelection');group.replaceChildren();multi=new Set([...multi].filter(id=>objectFor(state,id)));
+ for(const r of rects(state)){const label=document.createElement('label'),box=document.createElement('input');box.type='checkbox';box.dataset.selectControl=r.id;box.checked=multi.has(r.id);box.onchange=()=>{if(box.checked)multi.add(r.id);else multi.delete(r.id);syncSelection();};label.append(box);const text=document.createElement('span');text.textContent=r.customLabel||r.label||names[r.id]||r.id;label.append(text);group.append(label);}
+}
+$('#addControl').onclick=()=>{if(state.buttons.filter(b=>isCustom(b.id)).length>=32){toast('最多 32 个自定义键');return;}remember();let n=5;while(state.buttons.some(b=>b.id==='custom'+n))n++;const size=state.circleSize;const id='custom'+n;state.buttons.push({id,label:'未设置',customLabel:'',inputs:[],x:W-size-16,y:H-size-16,width:size,height:size,padding:4,opacity:state.controlsOpacity});selected=id;updated();syncControls();toast('已新增圆键，请设置名称、输入组合和位置');};
+$('#deleteControl').onclick=()=>{if(!isCircle(selected))return;remember();state.faces=state.faces.filter(b=>b.id!==selected);state.buttons=state.buttons.filter(b=>b.id!==selected);controlLayers.delete(selected);multi.delete(selected);selected='dpad';updated();syncControls();toast('已删除，可撤销恢复');};
+
 syncControls();$('#undo').disabled=!history.length;requestAnimationFrame(draw);refreshRecent();offlineStatus();

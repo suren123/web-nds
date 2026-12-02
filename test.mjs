@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import {DEFAULT,clone,rects,expanded,hit,inputsAt,held,validState,applySizes,applyOpacity,CUSTOM_IDS,MENU_IDS,conflicts} from './dist/layout.mjs';
+import {DEFAULT,clone,rects,expanded,hit,inputsAt,held,validState,applySizes,applyOpacity,CUSTOM_IDS,MENU_IDS,conflicts,arrangeRows} from './dist/layout.mjs';
 import {snapPosition,alignControls,arrangeEight,placeAddedControls,objectFor} from './dist/editor.mjs';
 import {keyMask} from './dist/emulator.mjs';
 const s=clone(DEFAULT);
-assert.equal(s.version,3);assert.equal(rects(s).filter(r=>r.kind==='face'||r.kind==='custom').length,8);
+assert.equal(s.version,4);assert.equal(rects(s).filter(r=>r.kind==='face'||r.kind==='custom').length,8);
 assert.deepEqual(validState(s),s);
 s.circleSize=76;s.menuSize={width:94,height:40};s.shoulderSize={width:180,height:50};applySizes(s);
 assert.ok(rects(s).filter(r=>r.kind==='face'||r.kind==='custom').every(r=>r.width===76&&r.height===76));
@@ -26,4 +26,7 @@ alignControls(editing,['a','b','x'],'horizontal');assert.equal(objectFor(editing
 objectFor(editing,'a').x=100;objectFor(editing,'b').x=250;objectFor(editing,'x').x=400;alignControls(editing,['a','b','x'],'space-x');assert.equal(objectFor(editing,'b').x,250);
 assert.throws(()=>alignControls(editing,['a'],'horizontal'));assert.throws(()=>alignControls(editing,['a','b'],'space-x'));
 arrangeEight(editing);const circles=rects(editing).filter(r=>r.kind==='face'||r.kind==='custom');assert.equal(new Set(circles.map(r=>r.y)).size,2);assert.ok(circles.every(r=>r.x>=0&&r.x+r.width<=874&&r.y+r.height<=402));assert.deepEqual(validState(editing),editing);
-console.log('PASS layout v3: eight shared-size circles, editable combinations, shared opacity, legacy migration and placement, circular joystick, snapping/guides, alignment/spacing and round trips');
+console.log('PASS layout v3: shared-size circles, editable combinations, shared opacity, legacy migration and placement, circular joystick, snapping/guides, alignment/spacing and round trips');
+
+const v3=clone(DEFAULT);v3.version=3;assert.equal(validState(v3).version,4);
+const removed=clone(DEFAULT);removed.faces=[];removed.buttons=removed.buttons.filter(b=>!CUSTOM_IDS.includes(b.id));assert.deepEqual(validState(removed),removed);arrangeRows(removed);arrangeEight(removed);

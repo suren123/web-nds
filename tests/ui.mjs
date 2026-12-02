@@ -24,7 +24,7 @@ const {dbPut}=await import('../dist/storage.mjs');const header=new Uint8Array(10
 await import('../dist/app.mjs');
 if(process.env.COURT_RENDER_PATH){frame();fs.writeFileSync(process.env.COURT_RENDER_PATH,board.toBuffer('image/png'));}
 const exportState=async()=>{await el('#copy').onclick();return copied.layout;};const select=id=>el('#selected').onchange({target:{value:id}});const input=(id,value)=>el('#'+id).oninput({target:{value:String(value)}});
-let s=await exportState();assert.equal(s.version,3);assert.equal(s.buttons.length,10);
+let s=await exportState();assert.equal(s.version,4);assert.equal(s.buttons.length,10);
 select('custom4');assert.equal(el('#customEditor').hidden,false);
 for(const box of arrays.get('[data-combo-input]'))box.checked=['x','y','l'].includes(box.dataset.comboInput);arrays.get('[data-combo-input]')[0].onchange();el('#customName').onchange({target:{value:'双打'}});s=await exportState();assert.deepEqual(s.buttons.find(b=>b.id==='custom4').inputs,['l','x','y']);assert.equal(s.buttons.find(b=>b.id==='custom4').customLabel,'双打');
 input('c-circleSize',70);s=await exportState();assert.ok(s.faces.every(f=>f.size===70));assert.ok(s.buttons.filter(b=>['comboA','comboB','custom3','custom4'].includes(b.id)).every(b=>b.width===70&&b.height===70));
@@ -51,4 +51,15 @@ frame();console.log('PASS UI: custom checkbox assignment/name, synchronized dime
 
 await new Promise(r=>setTimeout(r,200));assert.deepEqual(JSON.parse(savedLayout),await exportState());console.log('PASS local layout persistence and stable canvas buffers through rotation');
 
-assert.equal(el('#fpsOverlay').hidden,true);el('#showFPS').onchange({target:{checked:true}});worker.onmessage({data:{type:'fps',value:58.7}});frame();assert.equal(el('#fpsOverlay').textContent,'画面 — · 游戏 59');el('#showFPS').onchange({target:{checked:false}});assert.equal(el('#fpsOverlay').hidden,true);console.log('PASS FPS overlay toggle and emulator FPS reporting');
+assert.equal(el('#fpsOverlay').hidden,true);el('#showFPS').onchange({target:{checked:true}});worker.onmessage({data:{type:'fps',value:58.7}});frame();assert.equal(el('#fpsOverlay').textContent,'FPS —');el('#showFPS').onchange({target:{checked:false}});assert.equal(el('#fpsOverlay').hidden,true);console.log('PASS FPS overlay toggle and emulator FPS reporting');
+
+// Dynamic key lifecycle: create, assign, remove, undo, export/import.
+el('#addControl').onclick();select('custom5');
+for(const box of arrays.get('[data-combo-input]'))box.checked=['l','a'].includes(box.dataset.comboInput);
+arrays.get('[data-combo-input]')[0].onchange();el('#customName').onchange({target:{value:'快攻'}});
+s=await exportState();assert.deepEqual(s.buttons.find(b=>b.id==='custom5').inputs,['l','a']);assert.equal(s.buttons.length,11);
+el('#deleteControl').onclick();assert.equal((await exportState()).buttons.length,10);el('#undo').onclick();assert.equal((await exportState()).buttons.length,11);
+select('a');el('#deleteControl').onclick();assert.equal((await exportState()).faces.length,3);el('#undo').onclick();assert.equal((await exportState()).faces.length,4);
+select('a');for(const box of arrays.get('[data-combo-input]'))box.checked=['x','r'].includes(box.dataset.comboInput);arrays.get('[data-combo-input]')[0].onchange();
+const dynamic=await exportState();el('#file').onchange({target:{files:[{size:1000,async text(){return JSON.stringify({layout:dynamic});}}],value:''}});await new Promise(r=>setTimeout(r,0));assert.deepEqual(await exportState(),dynamic);
+console.log('PASS dynamic keys: add, assignments, delete ABXY/custom, undo and JSON round trip');

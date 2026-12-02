@@ -1,4 +1,4 @@
-import {W,H,rects,expanded,overlap,clone,CUSTOM_IDS} from './layout.mjs?v=0.0.1-frame3';
+import {W,H,rects,expanded,overlap,clone,CUSTOM_IDS} from './layout.mjs?v=0.0.1-controls4';
 export const circleControls=s=>rects(s).filter(r=>r.kind==='face'||r.kind==='custom');
 export const objectFor=(s,id)=>id==='dpad'?s.dpad:s.faces.find(r=>r.id===id)||s.buttons.find(r=>r.id===id)||s.screens[id];
 export function geometry(s,id){return rects(s).find(r=>r.id===id)||{id,...s.screens[id],height:s.screens[id].width*.75};}
@@ -12,7 +12,7 @@ export function alignControls(s,ids,mode){const rs=rects(s).filter(r=>ids.includ
  else{if(rs.length<3)throw Error('等间距排列需要至少三个按键');const dim=axis==='x'?'width':'height';rs.sort((a,b)=>a[axis]-b[axis]);const first=rs[0][axis],last=rs.at(-1)[axis]+rs.at(-1)[dim],total=rs.reduce((n,r)=>n+r[dim],0),gap=(last-first-total)/(rs.length-1);if(gap<0)throw Error('当前间距不足，请先拉开两端按键');let pos=first;for(const r of rs){objectFor(s,r.id)[axis]=pos;pos+=r[dim]+gap;}}
  return s;
 }
-export function arrangeEight(s){const order=['y','x','comboA','custom3','b','a','comboB','custom4'],size=s.circleSize,pad=Math.max(...circleControls(s).map(r=>r.padding)),gap=Math.max(size+2*pad+8,78),left=Math.min(550,W-(3*gap+size+pad)),top=Math.min(205,H-(gap+size+pad));order.forEach((id,i)=>{const o=objectFor(s,id);o.x=left+(i%4)*gap;o.y=top+Math.floor(i/4)*gap;});return s;}
+export function arrangeEight(s){const controls=circleControls(s),size=s.circleSize,pad=Math.max(4,...controls.map(r=>r.padding)),gap=size+2*pad+8,cols=Math.min(4,Math.max(1,controls.length)),rows=Math.ceil(controls.length/cols),left=Math.max(0,W-cols*gap),top=Math.max(40,H-rows*gap);if(rows*gap>H-40)throw Error('圆键较多，请缩小直径或手动排列');controls.forEach((r,i)=>{const o=objectFor(s,r.id);o.x=left+(i%cols)*gap;o.y=top+Math.floor(i/cols)*gap;});return s;}
 export function placeAddedControls(s){
  // Existing controls retain their positions. Place only the two newly introduced controls.
  const pending=new Set(['custom3','custom4']);
