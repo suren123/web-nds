@@ -5,6 +5,7 @@ dist=root/'dist'
 with zipfile.ZipFile(dist/'court-app-source.zip','w',zipfile.ZIP_DEFLATED) as z:
  for p in sorted(dist.iterdir()):
   if p.suffix in ['.js','.mjs','.html','.css','.webmanifest','.png']:z.write(p,p.name)
+ z.write(dist/'assets-manifest.json','assets-manifest.json')
  z.write(root/'LICENSE','LICENSE.txt')
  z.write(dist/'core/NOTICE.html','core/NOTICE.html')
  z.write(root/'README.md','README.md')

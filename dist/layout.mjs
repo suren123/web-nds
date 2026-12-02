@@ -33,17 +33,27 @@ export function applySizes(s){
  for(const b of s.buttons){if(isCustom(b.id))b.width=b.height=s.circleSize;else Object.assign(b,['l','r'].includes(b.id)?s.shoulderSize:s.menuSize);}
  return s;
 }
+// Keep visible geometry inside the logical canvas. Touch padding may extend beyond
+// it intentionally; moving a button back on screen must not shrink its hit area.
+export function normalizeGeometry(s){
+ const clamp=(o,width,height)=>{o.x=Math.max(0,Math.min(Math.max(0,W-width),o.x));o.y=Math.max(0,Math.min(Math.max(0,H-height),o.y));};
+ clamp(s.dpad,s.dpad.size,s.dpad.size);
+ for(const f of s.faces)clamp(f,f.size,f.size);
+ for(const b of s.buttons)clamp(b,b.width,b.height);
+ for(const screen of Object.values(s.screens))clamp(screen,screen.width,screen.width*.75);
+ return s;
+}
 export function validState(input){
  const x=input?.layout||input;if(!x||![1,2,3,4].includes(x.version))throw Error('文件不是调校台导出的布局');
  const s=clone(DEFAULT),num=(v,min,max)=>{if(typeof v!=='number'||!Number.isFinite(v)||v<min||v>max)throw Error('布局数值超出范围');return v;};
  if(typeof x.swapped!=='boolean')throw Error('屏幕状态无效');s.swapped=x.swapped;s.hideBottom=x.hideBottom===true;
- for(const k of ['x','y','size','padding'])s.dpad[k]=num(x.dpad?.[k],k==='size'?48:0,k==='padding'?80:k==='size'?240:k==='x'?W:H);
+ for(const k of ['x','y','size','padding'])s.dpad[k]=num(x.dpad?.[k],k==='x'?-W:k==='y'?-H:k==='size'?48:0,k==='padding'?80:k==='size'?240:k==='x'?W:H);
  if(x.version===1){const f={};for(const k of ['cx','cy','size','spacing','padding'])f[k]=num(x.face?.[k],0,k==='padding'?40:k==='size'?100:k==='spacing'?130:k==='cx'?W:H);if(f.size<24||f.spacing<24)throw Error('圆键尺寸无效');s.faces=[['x',0,-1],['y',-1,0],['a',1,0],['b',0,1]].map(([id,dx,dy])=>({id,x:f.cx+dx*f.spacing-f.size/2,y:f.cy+dy*f.spacing-f.size/2,size:f.size,padding:f.padding,opacity:85}));}
- else{if(!Array.isArray(x.faces)||(x.version<4&&x.faces.length!==4)||x.faces.length>4||x.faces.some(f=>!['a','b','x','y'].includes(f.id))||new Set(x.faces.map(f=>f.id)).size!==x.faces.length)throw Error('四键数据不完整');s.faces=s.faces.filter(f=>x.faces.some(z=>z.id===f.id));for(const f of s.faces){const src=x.faces.find(z=>z.id===f.id);for(const k of ['x','y','size','padding'])f[k]=num(src?.[k],k==='size'?24:0,k==='x'?W:k==='y'?H:k==='size'?100:40);}}
- for(const id of ['main','mini'])for(const k of ['x','y','width'])s.screens[id][k]=num(x.screens?.[id]?.[k],k==='width'?60:0,k==='y'?H:W);
+ else{if(!Array.isArray(x.faces)||(x.version<4&&x.faces.length!==4)||x.faces.length>4||x.faces.some(f=>!['a','b','x','y'].includes(f.id))||new Set(x.faces.map(f=>f.id)).size!==x.faces.length)throw Error('四键数据不完整');s.faces=s.faces.filter(f=>x.faces.some(z=>z.id===f.id));for(const f of s.faces){const src=x.faces.find(z=>z.id===f.id);for(const k of ['x','y','size','padding'])f[k]=num(src?.[k],k==='x'?-W:k==='y'?-H:k==='size'?24:0,k==='x'?W:k==='y'?H:k==='size'?100:40);}}
+ for(const id of ['main','mini'])for(const k of ['x','y','width'])s.screens[id][k]=num(x.screens?.[id]?.[k],k==='x'?-W:k==='y'?-H:k==='width'?60:0,k==='y'?H:W);
  const expected=x.version>=3?10:8;if(!Array.isArray(x.buttons)||(x.version<4&&x.buttons.length!==expected)||x.buttons.length>38||new Set(x.buttons.map(b=>b.id)).size!==x.buttons.length)throw Error('按键数据不完整');
  if(x.version===4){if(![...MENU_IDS,'l','r'].every(id=>x.buttons.some(b=>b.id===id))||x.buttons.some(b=>!isCustom(b.id)&&![...MENU_IDS,'l','r'].includes(b.id)))throw Error('按键标识无效');s.buttons=x.buttons.map(b=>clone(DEFAULT.buttons.find(z=>z.id===b.id)||{id:b.id,label:'未设置',inputs:[],customLabel:''}));}
- for(const b of s.buttons){const src=x.buttons.find(z=>z.id===b.id);if(!src&&x.version<3&&['custom3','custom4'].includes(b.id))continue;if(!src)throw Error('按键数据不完整');for(const k of ['x','y','width','height','padding'])b[k]=num(src[k],['width','height'].includes(k)?20:0,k==='padding'?40:k==='height'?160:k==='y'?H:W);
+ for(const b of s.buttons){const src=x.buttons.find(z=>z.id===b.id);if(!src&&x.version<3&&['custom3','custom4'].includes(b.id))continue;if(!src)throw Error('按键数据不完整');for(const k of ['x','y','width','height','padding'])b[k]=num(src[k],k==='x'?-W:k==='y'?-H:['width','height'].includes(k)?20:0,k==='padding'?40:k==='height'?160:k==='y'?H:W);
   if(isCustom(b.id)){const inputs=src.inputs;if(!Array.isArray(inputs)||inputs.some(k=>!ASSIGNABLE.includes(k))||new Set(inputs).size!==inputs.length)throw Error('自定义按键组合无效');b.inputs=[...inputs];if(src.customLabel!==undefined&&(typeof src.customLabel!=='string'||src.customLabel.length>8))throw Error('自定义名称最多 8 个字符');b.customLabel=src.customLabel||'';b.label=b.inputs.map(k=>k.toUpperCase()).join(' + ')||'未设置';}
  }
  if(x.version===4)for(const f of s.faces){const src=x.faces.find(z=>z.id===f.id);if(src.inputs!==undefined){if(!Array.isArray(src.inputs)||src.inputs.some(k=>!ASSIGNABLE.includes(k))||new Set(src.inputs).size!==src.inputs.length)throw Error('输入组合无效');f.inputs=[...src.inputs];f.label=f.inputs.map(k=>k.toUpperCase()).join(' + ')||'未设置';}if(src.customLabel!==undefined){if(typeof src.customLabel!=='string'||src.customLabel.length>8)throw Error('自定义名称最多 8 个字符');f.customLabel=src.customLabel;}}
@@ -51,6 +61,6 @@ export function validState(input){
  s.circleSize=num(x.version>=3?x.circleSize:s.faces.find(f=>f.id==='a').size,24,100);
  for(const [group,defaultValue]of [['menuSize',{width:88,height:36}],['shoulderSize',{width:170,height:44}]])for(const k of ['width','height'])s[group][k]=num(x.version>=3?x[group]?.[k]:defaultValue[k],20,k==='width'?240:100);
  if(x.version>=3){if(typeof x.editor?.grid!=='boolean'||typeof x.editor?.snap!=='boolean')throw Error('网格设置无效');s.editor={grid:x.editor.grid,snap:x.editor.snap,gridSize:num(x.editor.gridSize,4,32)};}
- applySizes(s);applyOpacity(s,num(x.controlsOpacity??x.faces?.find(f=>f.id==='a')?.opacity??85,0,100));
+ applySizes(s);normalizeGeometry(s);applyOpacity(s,num(x.controlsOpacity??x.faces?.find(f=>f.id==='a')?.opacity??85,0,100));
  return s;
 }

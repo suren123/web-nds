@@ -5,9 +5,9 @@
   "type": "module",
   "license": "GPL-2.0",
   "scripts": {
-    "test": "node test.mjs && node tests/audio.mjs && node tests/frame-meter.mjs && node tests/viewport.mjs && node tests/ui.mjs && node tests/offline.cjs && TEST_BASE=/web-nds/ node tests/offline.cjs",
+    "test": "node test.mjs && node tests/layout-reliability.mjs && node tests/storage-reliability.mjs && node tests/data-manager.mjs && node tests/audio.mjs && node tests/engine-reliability.mjs && node tests/frame-meter.mjs && node tests/viewport.mjs && node tests/ui.mjs && node tests/offline.cjs && TEST_BASE=/web-nds/ node tests/offline.cjs",
     "dev": "python3 -m http.server 4173 --bind 0.0.0.0 --directory dist",
-    "package": "python3 scripts/package.py"
+    "package": "python3 scripts/build-assets.py && python3 scripts/package.py"
   },
   "devDependencies": {
     "fake-indexeddb": "6.2.8",

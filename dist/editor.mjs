@@ -1,4 +1,4 @@
-import {W,H,rects,expanded,overlap,clone,CUSTOM_IDS} from './layout.mjs?v=0.0.1-colors6';
+import {W,H,rects,expanded,overlap,clone,CUSTOM_IDS,contains,hit,screens} from './layout.mjs?v=0.0.1-pwa7';
 export const circleControls=s=>rects(s).filter(r=>r.kind==='face'||r.kind==='custom');
 export const objectFor=(s,id)=>id==='dpad'?s.dpad:s.faces.find(r=>r.id===id)||s.buttons.find(r=>r.id===id)||s.screens[id];
 export function geometry(s,id){return rects(s).find(r=>r.id===id)||{id,...s.screens[id],height:s.screens[id].width*.75};}
@@ -21,4 +21,32 @@ export function placeAddedControls(s){
  if(chosen){o.x=chosen.x;o.y=chosen.y;}
  }
  return s;
+}
+
+// Used only in layout editing: an explicitly selected overlapping control stays
+// draggable without altering normal gameplay's nearest-target hit testing.
+export function hitForEdit(s,p,selectedId){
+ const selected=rects(s).find(r=>r.id===selectedId)||screens({...s,hideBottom:false}).find(r=>r.id===selectedId);
+ if(selected&&contains(selected.kind?expanded(selected):selected,p))return selected;
+ return hit(s,p);
+}
+// Screens are deliberately excluded: controls may overlay the game picture.
+export function findFreePosition(s,frame,{excludeId=frame.id}={}){
+ const padding=frame.padding||0,width=frame.width??frame.size,height=frame.height??frame.size;
+ const kind=frame.kind||'custom',preferred={x:frame.x??W-width-16,y:frame.y??H-height-16};
+ const occupied=rects(s).filter(r=>r.id!==excludeId).map(expanded);
+ const minX=padding,minY=padding,maxX=W-width-padding,maxY=H-height-padding;
+ if(maxX<minX||maxY<minY)throw Error('画布空间不足，请缩小圆键或减少触控外扩');
+ const xs=new Set([Math.max(minX,Math.min(maxX,preferred.x)),maxX]);
+ const ys=new Set([Math.max(minY,Math.min(maxY,preferred.y)),maxY]);
+ for(let x=minX;x<=maxX;x+=8)xs.add(x);
+ for(let y=minY;y<=maxY;y+=8)ys.add(y);
+ let result=null,best=Infinity;
+ for(const y of ys)for(const x of xs){
+  if(occupied.some(r=>overlap(expanded({x,y,width,height,padding,kind}),r)))continue;
+  const distance=Math.hypot(x-preferred.x,y-preferred.y);
+  if(distance<best){result={x,y};best=distance;}
+ }
+ if(!result)throw Error('没有不重叠的空位，请先移动、缩小或删除部分按键');
+ return result;
 }

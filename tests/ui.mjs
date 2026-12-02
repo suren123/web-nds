@@ -17,10 +17,10 @@ for(const [key,values]of [['comboInput',['a','b','x','y','l','r','start','select
 const board=createCanvas(874,402);board.listeners={};for(const k of ['addEventListener','emit','getBoundingClientRect','setPointerCapture'])board[k]=Element.prototype[k];els.set('#board',board);
 globalThis.document={querySelector:el,querySelectorAll:s=>arrays.get(s)||[],createElement:t=>t==='canvas'?createCanvas(1,1):new Element(t.toUpperCase()),body:new Element(),documentElement:new Element(),addEventListener(k,f){(documentEvents[k]??=[]).push(f);}};
 globalThis.window={addEventListener(k,f){(windowEvents[k]??=[]).push(f);}};globalThis.indexedDB=indexedDB;globalThis.devicePixelRatio=1;
-let frame,copied,worker,savedLayout;globalThis.requestAnimationFrame=f=>frame=f;globalThis.localStorage={getItem(){return null;},setItem(k,v){if(k==='court-touch-layout-v1')savedLayout=v;}};
+let frame,copied,worker,savedLayout,deferLoad=false,deliverLoad;globalThis.requestAnimationFrame=f=>frame=f;globalThis.localStorage={getItem(){return null;},setItem(k,v){if(k==='court-touch-layout-v1')savedLayout=v;}};
 Object.defineProperty(globalThis,'navigator',{value:{clipboard:{async writeText(v){copied=JSON.parse(v);}}},configurable:true});
-globalThis.Worker=class{constructor(){worker=this;this.messages=[];queueMicrotask(()=>this.onmessage({data:{type:'ready'}}));}postMessage(d){this.messages.push(d);if(d.type==='load')queueMicrotask(()=>this.onmessage({data:{type:'loaded'}}));if(d.type==='save')queueMicrotask(()=>this.onmessage({data:{type:'save',id:d.id,bytes:new Uint8Array()}}));}terminate(){}};
-const {dbPut}=await import('../dist/storage.mjs');const header=new Uint8Array(1024),view=new DataView(header.buffer);view.setUint32(0x20,512,true);view.setUint32(0x2c,4,true);view.setUint32(0x30,516,true);view.setUint32(0x3c,4,true);const file=new File([header],'test.nds');await dbPut('recent',{file,name:file.name});
+globalThis.Worker=class{constructor(url){this.url=url;this.messages=[];if(!url.includes('hash-worker')){worker=this;queueMicrotask(()=>this.onmessage({data:{type:'ready'}}));}}postMessage(d){this.messages.push(d);if(this.url.includes('hash-worker')){Promise.resolve().then(async()=>{const data=await d.file.arrayBuffer();this.onmessage({data:{hash:[...new Uint8Array(await crypto.subtle.digest('SHA-256',data))].map(v=>v.toString(16).padStart(2,'0')).join('')}});});return;}if(d.type==='load'){const complete=()=>this.onmessage({data:{type:'loaded'}});if(deferLoad)deliverLoad=complete;else queueMicrotask(complete);}if(d.type==='save'||d.type==='readSave')queueMicrotask(()=>this.onmessage({data:{type:'save',id:d.id,bytes:new Uint8Array()}}));}terminate(){}};
+const {dbPut,dbGet,legacyRomIdentity}=await import('../dist/storage.mjs');const header=new Uint8Array(1024),view=new DataView(header.buffer);view.setUint32(0x20,512,true);view.setUint32(0x2c,4,true);view.setUint32(0x30,516,true);view.setUint32(0x3c,4,true);const file=new File([header],'test.nds');await dbPut('recent',{file,name:file.name});
 await import('../dist/app.mjs');
 if(process.env.COURT_RENDER_PATH){frame();fs.writeFileSync(process.env.COURT_RENDER_PATH,board.toBuffer('image/png'));}
 const exportState=async()=>{await el('#copy').onclick();return copied.layout;};const select=id=>el('#selected').onchange({target:{value:id}});const input=(id,value)=>el('#'+id).oninput({target:{value:String(value)}});
@@ -65,3 +65,13 @@ const dynamic=await exportState();el('#file').onchange({target:{files:[{size:100
 console.log('PASS dynamic keys: add, assignments, delete ABXY/custom, undo and JSON round trip');
 
 select('a');el('#controlColor').onchange({target:{value:'lime'}});assert.equal((await exportState()).faces.find(b=>b.id==='a').color,'lime');frame();el('#undo').onclick();assert.equal((await exportState()).faces.find(b=>b.id==='a').color,undefined);select('custom5');el('#controlColor').onchange({target:{value:'dark'}});const colored=await exportState();el('#file').onchange({target:{files:[{size:1000,async text(){return JSON.stringify({layout:colored});}}],value:''}});await new Promise(r=>setTimeout(r,0));assert.deepEqual(await exportState(),colored);frame();console.log('PASS circle colors: face/custom selection, render cache invalidation, undo and import/export');
+
+// A load finishing after iOS backgrounds the app must not resume behind the lock screen.
+deferLoad=true;deliverLoad=null;const loading=el('#recentROM').onclick();
+for(let n=0;n<100&&!deliverLoad;n++)await new Promise(r=>setTimeout(r,1));assert.ok(deliverLoad);
+document.hidden=true;for(const f of documentEvents.visibilitychange||[])f();deliverLoad();await loading;
+assert.equal(worker.messages.some(m=>m.type==='resume'),false);
+document.hidden=false;for(const f of documentEvents.visibilitychange||[])f();el('#resumeGame').onclick();assert.equal(worker.messages.some(m=>m.type==='resume'),true);deferLoad=false;
+select('a');input('c-x',0);input('c-circleSize',96);const bounded=await exportState();assert.ok(bounded.faces.every(f=>f.x>=0&&f.x+f.size<=874));
+const legacyId=await legacyRomIdentity(file);await dbPut('save:'+legacyId,new Uint8Array([42]));await el('#recentROM').onclick();const migrated=await dbGet('save:sha256-'+[...new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer()))].map(v=>v.toString(16).padStart(2,'0')).join('')+'-'+file.size);assert.deepEqual(migrated,new Uint8Array([42]));
+console.log('PASS PWA lifecycle: background load stays paused, explicit resume, edge resize stays reloadable, legacy save migration');

@@ -65,3 +65,10 @@ aside{bottom:auto;height:var(--app-height,100svh)}
 }
 
 #fpsOverlay{position:absolute;top:8px;right:max(8px,env(safe-area-inset-right));z-index:2;pointer-events:none;padding:4px 7px;border-radius:6px;background:#061b24cc;color:#c4ec72;font:600 12px/1.4 ui-monospace,monospace;font-variant-numeric:tabular-nums}
+
+/* Preserve an edge-to-edge game canvas while keeping editor controls outside
+   the right-side camera cutout in either landscape direction. */
+@media(orientation:landscape){
+ body.panel .panel-head{padding-right:max(18px,env(safe-area-inset-right,0px))}
+ body.panel .panel-body{padding-right:max(18px,env(safe-area-inset-right,0px))}
+}
