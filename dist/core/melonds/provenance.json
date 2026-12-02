@@ -1,0 +1,10 @@
+{
+  "upstream": "https://github.com/44670/melonDS-wasm",
+  "commit": "a3dfaa8a8a2e36ceb9bfdaa8f23f89497a4119cf",
+  "compiler": "Emscripten 4.0.22",
+  "freebios_commit": "ff972523f8a70e877dd054439876c3c8c6b79197",
+  "sha256": {
+    "melon.mjs": "fc36e512cbd31392ede6ca31318b7d6a37c7c6556d35a744a5fb4036cc994347",
+    "melon.wasm": "6570b3f991607650d9c1aa256ca627f8b3971ff934d770880a4dd5523bf8d696"
+  }
+}

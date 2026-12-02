@@ -19,8 +19,8 @@ globalThis.document={querySelector:el,querySelectorAll:s=>arrays.get(s)||[],crea
 globalThis.window={addEventListener(k,f){(windowEvents[k]??=[]).push(f);}};globalThis.indexedDB=indexedDB;globalThis.devicePixelRatio=1;
 let frame,copied,worker,savedLayout;globalThis.requestAnimationFrame=f=>frame=f;globalThis.localStorage={getItem(){return null;},setItem(k,v){if(k==='court-touch-layout-v1')savedLayout=v;}};
 Object.defineProperty(globalThis,'navigator',{value:{clipboard:{async writeText(v){copied=JSON.parse(v);}}},configurable:true});
-globalThis.Worker=class{constructor(){worker=this;this.messages=[];queueMicrotask(()=>this.onmessage({data:{type:'ready'}}));}postMessage(d){this.messages.push(d);if(d.type==='load')queueMicrotask(()=>this.onmessage({data:{type:'loaded'}}));if(d.type==='save')queueMicrotask(()=>this.onmessage({data:{type:'save',id:d.id,bytes:new Uint8Array()}}));}terminate(){}};
-const {dbPut}=await import('../dist/storage.mjs');const header=new Uint8Array(1024),view=new DataView(header.buffer);view.setUint32(0x20,512,true);view.setUint32(0x2c,4,true);view.setUint32(0x30,516,true);view.setUint32(0x3c,4,true);const file=new File([header],'test.nds');await dbPut('recent',{file,name:file.name});
+globalThis.Worker=class{constructor(url,options){this.url=url;this.options=options;worker=this;this.messages=[];queueMicrotask(()=>this.onmessage({data:{type:'ready'}}));}postMessage(d){this.messages.push(d);if(d.type==='load')queueMicrotask(()=>this.onmessage({data:{type:'loaded'}}));if(d.type==='save')queueMicrotask(()=>this.onmessage({data:{type:'save',id:d.id,bytes:new Uint8Array()}}));}terminate(){}};
+const {dbPut,dbGet,romIdentity}=await import('../dist/storage.mjs');const header=new Uint8Array(1024),view=new DataView(header.buffer);view.setUint32(0x20,512,true);view.setUint32(0x2c,4,true);view.setUint32(0x30,516,true);view.setUint32(0x3c,4,true);const file=new File([header],'test.nds');await dbPut('recent',{file,name:file.name});
 await import('../dist/app.mjs');
 if(process.env.COURT_RENDER_PATH){frame();fs.writeFileSync(process.env.COURT_RENDER_PATH,board.toBuffer('image/png'));}
 const exportState=async()=>{await el('#copy').onclick();return copied.layout;};const select=id=>el('#selected').onchange({target:{value:id}});const input=(id,value)=>el('#'+id).oninput({target:{value:String(value)}});
@@ -63,3 +63,11 @@ select('a');el('#deleteControl').onclick();assert.equal((await exportState()).fa
 select('a');for(const box of arrays.get('[data-combo-input]'))box.checked=['x','r'].includes(box.dataset.comboInput);arrays.get('[data-combo-input]')[0].onchange();
 const dynamic=await exportState();el('#file').onchange({target:{files:[{size:1000,async text(){return JSON.stringify({layout:dynamic});}}],value:''}});await new Promise(r=>setTimeout(r,0));assert.deepEqual(await exportState(),dynamic);
 console.log('PASS dynamic keys: add, assignments, delete ABXY/custom, undo and JSON round trip');
+
+// Core switching must keep stable save data isolated from melonDS raw SRAM.
+const identity=await romIdentity(file),stableSave=new Uint8Array([1,2,3,4]);await dbPut('save:'+identity,stableSave);
+await el('#coreSelect').onchange({target:{value:'melonds'}});assert.equal(el('#melonSetup').hidden,false);
+await el('#recentROM').onclick();assert.equal(worker.url,'melonds-worker.mjs');assert.equal(worker.options.type,'module');assert.equal(worker.messages.find(m=>m.type==='load').save,undefined);
+worker.onmessage({data:{type:'save',bytes:new Uint8Array([8,7,6])}});await new Promise(r=>setTimeout(r,20));assert.deepEqual(await dbGet('melon-save:'+identity),new Uint8Array([8,7,6]));assert.deepEqual(await dbGet('save:'+identity),stableSave);
+await el('#coreSelect').onchange({target:{value:'desmume'}});await el('#recentROM').onclick();assert.equal(worker.url,'nds-worker.js');assert.deepEqual(worker.messages.find(m=>m.type==='load').save,stableSave);
+console.log('PASS core selector: real adapter route, no BIOS requirement, separate save stores and stable-core reload');

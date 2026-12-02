@@ -26,13 +26,13 @@ export class NDSEngine{
  clearAudio(){this.node?.port?.postMessage({clear:true});this.queue=[];this.offset=0;}
  setMuted(v){this.muted=v;this.clearAudio();}
  setInput(keys,touch){if(this.loaded)this.worker.postMessage({type:'input',mask:keyMask(keys),touch});}
- async load(file,save){
-  this.stop();this.worker=new Worker('nds-worker.js');this.loaded=false;
+ async load(file,save,{core='desmume',bios}={}){
+  this.stop();this.worker=core==='melonds'?new Worker('melonds-worker.mjs',{type:'module'}):new Worker('nds-worker.js');this.loaded=false;
   await new Promise((resolve,reject)=>{
    const timeout=setTimeout(()=>{reject(Error('内核加载超时，请联网后重试'));this.stop();},45000);
    this.worker.onerror=()=>{clearTimeout(timeout);reject(Error('内核加载失败，请检查离线缓存或重新联网'));this.onError('内核加载失败');};
    this.worker.onmessage=({data:d})=>{
-    if(d.type==='ready')this.worker.postMessage({type:'load',file,save});
+    if(d.type==='ready')this.worker.postMessage({type:'load',file,save,bios});
     else if(d.type==='loaded'){clearTimeout(timeout);this.loaded=true;resolve();}
     else if(d.type==='error'){clearTimeout(timeout);this.running=false;reject(Error(d.message));this.onError(d.message);}
     else if(d.type==='frame'){
