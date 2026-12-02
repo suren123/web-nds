@@ -30,3 +30,5 @@ console.log('PASS layout v3: shared-size circles, editable combinations, shared 
 
 const v3=clone(DEFAULT);v3.version=3;assert.equal(validState(v3).version,4);
 const removed=clone(DEFAULT);removed.faces=[];removed.buttons=removed.buttons.filter(b=>!CUSTOM_IDS.includes(b.id));assert.deepEqual(validState(removed),removed);arrangeRows(removed);arrangeEight(removed);
+
+const colors=clone(DEFAULT);colors.faces[0].color='blue';colors.buttons.find(b=>b.id==='comboA').color='dark';assert.deepEqual(validState(colors),colors);colors.faces[0].color='red';assert.throws(()=>validState(colors));
