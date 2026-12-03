@@ -305,6 +305,7 @@ select, #customName, textarea {
   font-size: 16px;
 }
 select { padding-right: 16px; }
+.render-scale-row select { width: auto; min-height: 40px; }
 #stickMode { margin-bottom: 10px; }
 #controls { display: grid; gap: 12px; margin-top: 10px; }
 .control-head { display: flex; align-items: center; justify-content: space-between; gap: 5px; font-size: 13px; }

@@ -14,7 +14,7 @@ export class NDSEngine{
    const resume=audio.state==='running'?Promise.resolve():audio.resume();
    if(!this.node&&!this.audioSetup){
     this.audioSetup=(async()=>{
-     if(audio.audioWorklet){try{await audio.audioWorklet.addModule('audio-worklet.js?v=0.0.1-pwa19');this.node=new AudioWorkletNode(audio,'court-audio',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]});}catch{}}
+     if(audio.audioWorklet){try{await audio.audioWorklet.addModule('audio-worklet.js?v=0.0.1-pwa20');this.node=new AudioWorkletNode(audio,'court-audio',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]});}catch{}}
      if(!this.node){this.node=audio.createScriptProcessor(2048,0,2);this.node.onaudioprocess=e=>{const l=e.outputBuffer.getChannelData(0),r=e.outputBuffer.getChannelData(1);for(let i=0;i<l.length;i++){const a=this.queue[0];if(!a)break;l[i]=a[this.offset++]/32768;r[i]=a[this.offset++]/32768;if(this.offset>=a.length){this.offset=0;this.queue.shift();}}};}
      this.node.connect(audio.destination);
     })().finally(()=>{this.audioSetup=null;});
@@ -28,12 +28,24 @@ export class NDSEngine{
  setInput(keys,touch){if(this.loaded)this.worker.postMessage({type:'input',mask:keyMask(keys),touch});}
  presentFrame(){
   const frame=this.pendingFrame;if(!frame)return false;this.pendingFrame=null;
-  try{for(let i=0;i<2;i++)this.contexts[i].putImageData(new ImageData(new Uint8ClampedArray(frame.pixels.buffer,i*196608,196608),256,192),0,0);this.framesReceived++;return true;}
+  try{
+   let offset=frame.pixels.byteOffset;
+   for(let i=0;i<2;i++){
+    const scale=frame.scales[i],width=256*scale,height=192*scale;
+    const screen=this.screens[i],length=width*height*4;
+    if(screen.width!==width)screen.width=width;
+    if(screen.height!==height)screen.height=height;
+    const pixels=new Uint8ClampedArray(frame.pixels.buffer,offset,length);
+    this.contexts[i].putImageData(new ImageData(pixels,width,height),0,0);
+    offset+=length;
+   }
+   this.framesReceived++;return true;
+  }
   finally{this.worker?.postMessage({type:'frameAck',frameId:frame.frameId});}
  }
  async load(file,save,context={},state){
   this.stop();this.faulted=false;this.lastSave=save?.slice()||new Uint8Array();this.framesReceived=0;
-  const worker=this.worker=new Worker('nds-worker.js?v=0.0.1-pwa19');
+  const worker=this.worker=new Worker('nds-worker.js?v=0.0.1-pwa20');
   await new Promise((resolve,reject)=>{
    this.loadReject=reject;
    this.loadTimer=setTimeout(()=>{if(worker===this.worker)this.fail('内核加载超时，请联网后重试');},45000);
@@ -41,7 +53,7 @@ export class NDSEngine{
    worker.onmessageerror=()=>{if(worker===this.worker)this.fail('游戏数据传输失败，请重新载入保留的游戏');};
    worker.onmessage=({data:d})=>{
     if(worker!==this.worker)return;
-    if(d.type==='ready')worker.postMessage({type:'load',file,save,state});
+    if(d.type==='ready')worker.postMessage({type:'load',file,save,state,renderScale:context.renderScale});
     else if(d.type==='loaded'){clearTimeout(this.loadTimer);this.loadReject=null;this.loaded=true;resolve();}
     else if(d.type==='snapshotError'){
      this.loadReject=null;
@@ -86,7 +98,7 @@ export class NDSEngine{
   for(const p of this.pending.values())p.reject(Error(message));this.pending.clear();this.onError?.(message);
  }
 
- resume(){if(!this.loaded||this.faulted)return false;this.clearAudio();this.running=true;this.worker.postMessage({type:'resume'});if(!this.muted)this.sound();return true;}
+ resume(renderScale=1){if(!this.loaded||this.faulted)return false;this.clearAudio();this.running=true;this.worker.postMessage({type:'resume',renderScale});if(!this.muted)this.sound();return true;}
  pause({persist=false,captureState=false}={}){
   this.running=false;
   this.clearAudio();

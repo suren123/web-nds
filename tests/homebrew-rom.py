@@ -6,13 +6,30 @@ def emit(w):words.append(w)
 def ldr(r,v):fixes.append((len(words),r,v));emit(0)
 def label(n):labels[n]=len(words)
 def branch(n,cond=14):emit((cond<<28)|0x0a000000|((labels[n]-len(words)-2)&0xffffff))
-ldr(0,0x04000304);ldr(1,0x820f);emit(0xe1c010b0)
-ldr(0,0x04000240);ldr(1,0x80);emit(0xe5c01000)
-ldr(0,0x04000000);ldr(1,0x00020000);emit(0xe5801000)
-ldr(0,0x04001000);ldr(1,0x00010000);emit(0xe5801000)
-ldr(0,0x05000400);ldr(1,0x83e0);emit(0xe1c010b0)
-ldr(0,0x06800000);ldr(1,0x801f);ldr(2,49152)
-label('fill');emit(0xe0c010b2);emit(0xe2522001);branch('fill',1)
+def io(address, value, instruction=0xe5801000):
+    ldr(0,address);ldr(1,value);emit(instruction)
+
+io(0x04000304,0x820f,0xe1c010b0)
+if '--3d' in sys.argv[2:]:
+    # Draw a red GX triangle with an oblique edge on a blue background.
+    for address,value in [(0x04000000,0x00010108),(0x04001000,0x00010000),
+                          (0x04000350,0x001f7c00),(0x04000440,0),(0x04000454,0),
+                          (0x04000440,2),(0x04000454,0),(0x04000580,0xbfff0000),
+                          (0x040004a4,0x001f00c0),(0x04000500,0),(0x04000480,0x001f)]:
+        io(address,value)
+    io(0x04000354,0x7fff,0xe1c010b0)
+    for xy in (0xf400f400,0xf4000c00,0x0c00fc00):
+        io(0x0400048c,xy)
+        io(0x0400048c,0)
+    io(0x04000504,0)
+    io(0x04000540,0)
+else:
+    io(0x04000240,0x80,0xe5c01000)
+    io(0x04000000,0x00020000)
+    io(0x04001000,0x00010000)
+    io(0x05000400,0x83e0,0xe1c010b0)
+    ldr(0,0x06800000);ldr(1,0x801f);ldr(2,49152)
+    label('fill');emit(0xe0c010b2);emit(0xe2522001);branch('fill',1)
 ldr(0,0x04000130);ldr(2,0x02001000)
 label('read');emit(0xe1d010b0);emit(0xe5821000);branch('read')
 for i,r,v in fixes:

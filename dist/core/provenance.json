@@ -2,8 +2,8 @@
   "upstream": "https://github.com/NotImplementedLife/desmume-wasm/releases/tag/build-wasm",
   "source": "https://github.com/NotImplementedLife/desmume-wasm/tree/build-wasm",
   "sha256": {
-    "nds.js": "cfac77a8934e3ff91ffd3cc5e814378f1639dd37250b6bb9e9befeb3aea0a4fb",
-    "nds.wasm": "0bca86e957deedc53f0b8199c84380a879e6f0e3e504008f998c1d11d27ab422"
+    "nds.js": "9b62c3198d69239aef1a870557f8028a7447253863d4de1d4cb74f1e28b3d577",
+    "nds.wasm": "e0c4117620dd08280152bce74dcdba2d10568c1d6bb7b88b8357591128872d24"
   },
   "build": {
     "emscripten": "3.1.23",

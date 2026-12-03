@@ -1,11 +1,11 @@
-import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa19';
-import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa19';
-import {installViewport} from './viewport.mjs?v=0.0.1-pwa19';
-import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa19';
-import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa19';
-import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa19';
-import {migrateLibrary,listGames,importGame,getGameFile,removeGameROM,markPlayed,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave,getGameSnapshot,putGameSnapshot,snapshotKey} from './library.mjs?v=0.0.1-pwa19';
-import {W,H,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa19';
+import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa20';
+import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa20';
+import {installViewport} from './viewport.mjs?v=0.0.1-pwa20';
+import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa20';
+import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa20';
+import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa20';
+import {migrateLibrary,listGames,importGame,getGame,getGameFile,removeGameROM,markPlayed,putGameRenderScale,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave,getGameSnapshot,putGameSnapshot,snapshotKey} from './library.mjs?v=0.0.1-pwa20';
+import {W,H,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa20';
 const $=s=>document.querySelector(s),board=$('#board'),STORAGE='court-touch-layout-v1',controlLayers=new Map();
 let ctx=board.getContext('2d');
 // Keep backing buffers independent of Safari's animated viewport. CSS scales the canvas.
@@ -388,6 +388,8 @@ function refreshActions(){
  $('#panel').inert=busy;
  for(const id of ['chooseROM','importEmpty','recentROM','openSettings','homeBack','open','defaultLayout','restoreOriginalLayout','restoreSave','updateApp','importAll','exportAll','pauseControls','pauseLibrary','pauseExport','close'])$('#'+id).disabled=busy;
  $('#playGame').disabled=busy||!hasROM;
+ $('#detailRenderScale').disabled=busy||!hasROM;
+ $('#pauseRenderScale').disabled=busy||!engine.loaded;
  $('#forgetROM').disabled=busy||!hasROM;
  $('#resumeGame').disabled=busy||!engine.loaded;
  $('#saveSnapshot').disabled=busy||!engine.loaded;
@@ -456,8 +458,24 @@ function openDetail(game){
  $('#forgetROM').hidden=!game.hasROM;
  renderCover($('#detailCover'),game);
  showView('detail');
+ syncRenderScale();
  refreshActions();
 }
+function syncRenderScale(){
+ const value=String(selectedGame?.renderScale??1);
+ $('#detailRenderScale').value=value;
+ $('#pauseRenderScale').value=value;
+}
+function changeRenderScale(e){
+ if(busy||!selectedGame){syncRenderScale();return;}
+ const scale=Number(e.target.value);
+ return runBusy(async()=>{
+  try{selectedGame=await putGameRenderScale(selectedGame.id,scale);}
+  finally{syncRenderScale();}
+ });
+}
+$('#detailRenderScale').onchange=changeRenderScale;
+$('#pauseRenderScale').onchange=changeRenderScale;
 async function initializeLibrary(){
  defaultLayout=clone(state);
  $('#libraryStatus').textContent='正在打开游戏库…';
@@ -531,7 +549,7 @@ $('#pauseMute').onclick=()=>{setMute(!muted);if(!muted)engine.sound();};
 function resumeGame(){
  if(view!=='game'||!engine.loaded||engine.running||isPortrait()||document.hidden||backgroundPaused)return;
  if($('#gameDialog').open||$('#rotateDialog').open)return;
- engine.resume();
+ engine.resume(selectedGame?.renderScale);
 }
 function openPause(){
  if(view!=='game'||$('#rotateDialog').open)return;
@@ -539,6 +557,7 @@ function openPause(){
  if(engine.running)engine.pause();
  $('#gameTitle').textContent=gameName({name:gameFile?.name});
  $('#gameStatus').textContent=engine.faulted?'游戏已停止，请返回游戏库重新打开':backgroundSaveWarning;
+ syncRenderScale();
  $('#pauseExport').hidden=!canRecoverSave;
  if(!$('#gameDialog').open)$('#gameDialog').showModal();
  refreshActions();
@@ -642,7 +661,7 @@ async function beginPlay(game,restart){
   await libraryReady;
   if(isPortrait()){queueRotation({kind:'play',game,restart});return;}
   if(!await flushLayout())throw Error('请先保存布局');
-  const profile=await getGameLayout(game.id)||defaultLayout;
+  const [profile,metadata]=await Promise.all([getGameLayout(game.id),getGame(game.id)]);
   if(gameId!==game.id||!engine.loaded||restart){
    const file=await getGameFile(game.id);
    if(!file)throw Error('找不到游戏文件，请重新导入');
@@ -655,7 +674,7 @@ async function beginPlay(game,restart){
    await engine.saveWrites;
    gameId=game.id;
    gameFile=file;
-   const context={saveId:gameId,gameName:game.name};
+   const context={saveId:gameId,gameName:game.name,renderScale:metadata?.renderScale};
    try{await engine.load(file,save,context,snapshot);}
    catch(error){
     if(error.code!=='SNAPSHOT_INVALID')throw error;
@@ -663,8 +682,8 @@ async function beginPlay(game,restart){
     toast(save?.length?'快照无法读取，已载入游戏内存档':'快照无法读取，已从游戏开头载入');
    }
   }
-  useLayout(profile,game.id);
-  selectedGame=game;
+  useLayout(profile||defaultLayout,game.id);
+  selectedGame=metadata||game;
   closePause();
   showView('game');
   viewport.anchor();
@@ -897,7 +916,7 @@ document.addEventListener('visibilitychange',()=>{
  else returnFromBackground();
 });
 window.addEventListener('pageshow',e=>{if(e.persisted)returnFromBackground();});
-const BUILD='0.0.1-pwa19';
+const BUILD='0.0.1-pwa20';
 let swRegistration,allowUpdateReload=false;
 function askWorker(worker,message){return new Promise((resolve,reject)=>{if(!worker){reject(Error('离线服务尚未准备好'));return;}const channel=new MessageChannel(),timer=setTimeout(()=>{channel.port1.close();reject(Error('离线服务响应超时'));},30000);channel.port1.onmessage=({data})=>{clearTimeout(timer);channel.port1.close();resolve(data);};worker.postMessage(message,[channel.port2]);});}
 async function registration(){if(!('serviceWorker' in navigator))throw Error('此浏览器不支持离线缓存');return swRegistration||=await navigator.serviceWorker.register('sw.js',{updateViaCache:'none'});}

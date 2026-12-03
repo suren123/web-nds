@@ -15,7 +15,10 @@ await engine.load({},null,{saveId:'gameA'});const firstWorker=engine.worker;
 await assert.rejects(engine.save(),/QuotaExceededError/);assert.equal(writes,1);assert.equal(receivedContext.saveId,'gameA');assert.equal(firstWorker.messages.at(-1).ok,false);
 assert.deepEqual(await engine.readSave(),new Uint8Array([9,8]));assert.equal(writes,1);
 failWrites=false;assert.deepEqual(await engine.save(),new Uint8Array([9,8]));assert.equal(firstWorker.messages.at(-1).ok,true);
-engine.running=true;firstWorker.onmessage({data:{type:'frame',frameId:3,pixels:new Uint8Array(256*384*4)}});assert.equal(blits,0);assert.equal(engine.presentFrame(),true);assert.equal(blits,2);assert.equal(engine.framesReceived,1);assert.equal(firstWorker.messages.at(-1).type,'frameAck');assert.equal(engine.presentFrame(),false);
+engine.running=true;firstWorker.onmessage({data:{type:'frame',frameId:3,scales:[1,1],pixels:new Uint8Array(256*384*4)}});assert.equal(blits,0);assert.equal(engine.presentFrame(),true);assert.equal(blits,2);assert.equal(engine.framesReceived,1);assert.equal(firstWorker.messages.at(-1).type,'frameAck');assert.equal(engine.presentFrame(),false);
+firstWorker.onmessage({data:{type:'frame',frameId:4,scales:[1.5,1],pixels:new Uint8Array((384*288+256*192)*4)}});
+assert.equal(engine.presentFrame(),true);
+assert.deepEqual(engine.screens.map(({width,height})=>[width,height]),[[384,288],[256,192]]);
 const checkpoint=engine.pause({persist:true,captureState:true});
 assert.equal(engine.running,false);
 assert.equal(firstWorker.messages.at(-1).type,'pause');
@@ -31,7 +34,8 @@ console.log('PASS engine: persistence failure rejects, read-only export, session
 let now=0,changed=false,frameNumber=0,nextTimer=0;
 const timers=new Map(),messages=[],heap=new Uint8Array(1024*1024);
 const sandbox={performance:{now:()=>now},Uint8Array,Int16Array,Map,Error,postMessage:d=>messages.push(d),setTimeout(fn,delay){const id=++nextTimer;timers.set(id,{fn,at:now+delay});return id;},clearTimeout:id=>timers.delete(id)};
-sandbox.importScripts=()=>{Object.assign(sandbox.Module,{HEAPU8:heap,_prepareRomBuffer:()=>600000,_savGetPointer:()=>500032,_savGetSize:()=>2,_loadROM:()=>1,_runFrame:()=>{frameNumber++;heap[1024]=frameNumber;},_getSymbol:id=>id===4?1024:500000,_fillAudioBuffer:()=>735,_savUpdateChangeFlag:()=>{const result=changed;changed=false;return result;}});heap[500032]=8;sandbox.wasmReady();};
+let renderScale=1;
+sandbox.importScripts=()=>{Object.assign(sandbox.Module,{HEAPU8:heap,_prepareRomBuffer:()=>600000,_savGetPointer:()=>500032,_savGetSize:()=>2,_loadROM:()=>1,_runFrame:()=>{frameNumber++;heap[1024]=frameNumber;},_setRenderScale:v=>{renderScale=v;},_getScreenScale:i=>i===0?renderScale:1,_getSymbol:id=>id===4?1024:500000,_fillAudioBuffer:()=>735,_savUpdateChangeFlag:()=>{const result=changed;changed=false;return result;}});heap[500032]=8;sandbox.wasmReady();};
 vm.createContext(sandbox);vm.runInContext(fs.readFileSync(new URL('../dist/nds-worker.js',import.meta.url),'utf8'),sandbox);
 const send=d=>sandbox.onmessage({data:d});
 const advance=ms=>{const until=now+ms;for(let steps=0;steps<10000;steps++){const due=[...timers].filter(([,t])=>t.at<=until).sort((a,b)=>a[1].at-b[1].at)[0];if(!due)break;timers.delete(due[0]);now=due[1].at;due[1].fn();}now=until;};
@@ -53,6 +57,11 @@ assert.equal(pauseSave.id,99,'background checkpoint bypasses an older in-flight 
 assert.equal(pauseSave.bytes[0],0x7a);
 await send({type:'saveAck',saveToken:inFlight.saveToken,ok:true});
 await send({type:'saveAck',saveToken:pauseSave.saveToken,ok:true});
+await send({type:'frameAck',frameId:messages.filter(d=>d.type==='frame').at(-1).frameId});
+await send({type:'resume',renderScale:1.5});
+const mixedFrame=messages.filter(d=>d.type==='frame').at(-1);
+assert.deepEqual(Array.from(mixedFrame.scales),[1.5,1]);
+assert.equal(mixedFrame.pixels.length,(384*288+256*192)*4);
 console.log('PASS worker: bounded video/audio, latest frame ACK, persistence ACK generations and retry after failure');
 
 let Worklet;const workletContext={Float32Array,AudioWorkletProcessor:class{constructor(){this.port={};}},registerProcessor:(name,C)=>Worklet=C};vm.createContext(workletContext);vm.runInContext(fs.readFileSync(new URL('../dist/audio-worklet.js',import.meta.url),'utf8'),workletContext);const node=new Worklet();node.port.onmessage({data:{samples:new Int16Array(20000).fill(16384)}});assert.equal(node.length,2048);const output=[new Float32Array(128).fill(9),new Float32Array(128).fill(9)];node.process([], [output]);assert.equal(output[0][0],.5);node.port.onmessage({data:{clear:true}});node.process([], [output]);assert.ok(output[0].every(n=>n===0));

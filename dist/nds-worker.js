@@ -6,11 +6,16 @@ const pendingSaves=new Map(),FRAME_MS=1000/60;
 const MAX_STATE_SIZE=32*1024*1024,CHECKPOINT_INTERVAL=15000;
 // A single video message may be in flight. Keep only the current core framebuffer.
 let videoVersion=0,sentVideoVersion=0,frameId=0,videoFlight=null;
+let renderScale=1;
+function setRenderScale(value){
+ const scale=[1,1.5,2].includes(value)?value:1;
+ if(scale!==renderScale){Module._setRenderScale(scale);renderScale=scale;}
+}
 // Audio is independent from video/rAF, with one in-flight packet and <= 46ms queued.
 let audioId=0,audioFlight=null,audioPending=new Int16Array();
-var Module={locateFile:p=>'core/'+p+'?v=0.0.1-pwa19',print:()=>{},printErr:()=>{},onAbort:()=>{if(!restoringState)postMessage({type:'error',message:'模拟器内核停止，请重新载入游戏'});}};
+var Module={locateFile:p=>'core/'+p+'?v=0.0.1-pwa20',print:()=>{},printErr:()=>{},onAbort:()=>{if(!restoringState)postMessage({type:'error',message:'模拟器内核停止，请重新载入游戏'});}};
 function wasmReady(){ready=true;postMessage({type:'ready'});}
-importScripts('core/nds.js?v=0.0.1-pwa19');
+importScripts('core/nds.js?v=0.0.1-pwa20');
 function changed(){if(Module._savUpdateChangeFlag()){saveGeneration++;needsCheckpoint=true;}}
 function flushDirtySave(){
  if(retryTimer!==undefined||pendingSaves.size)return;
@@ -55,9 +60,11 @@ function sendSave(id,persist=true,capture=false,includeBattery=true){
 }
 function sendVideo(){
  if(!running||videoFlight!==null||sentVideoVersion===videoVersion)return;
- const p=Module._getSymbol(4),pixels=Module.HEAPU8.slice(p,p+256*384*4);
+ const scales=[Module._getScreenScale(0),Module._getScreenScale(1)];
+ const length=256*192*4*(scales[0]**2+scales[1]**2);
+ const p=Module._getSymbol(4),pixels=Module.HEAPU8.slice(p,p+length);
  sentVideoVersion=videoVersion;videoFlight=++frameId;
- postMessage({type:'frame',frameId:videoFlight,pixels},[pixels.buffer]);
+ postMessage({type:'frame',frameId:videoFlight,scales,pixels},[pixels.buffer]);
 }
 function sendAudio(){
  if(!running||audioFlight!==null||!audioPending.length)return;
@@ -92,6 +99,7 @@ onmessage=async({data:d})=>{
    if(d.save?.length)Module.HEAPU8.set(d.save,Module._savGetPointer(d.save.length));
    Module._savUpdateChangeFlag();const code=Module._loadROM(d.file.size);
    if(code!==1)throw Error(code===-1001?'此游戏文件已加密，当前内核无法读取':'游戏载入失败，代码 '+code);
+   setRenderScale(d.renderScale);
    if(d.state&&!restoreState(d.state)){
     loading=false;
     postMessage({type:'snapshotError'});
@@ -100,7 +108,10 @@ onmessage=async({data:d})=>{
    if(d.state)Module._savUpdateChangeFlag();
    lastCheckpoint=performance.now();loading=false;loaded=true;postMessage({type:'loaded'});
   }else if(d.type==='input'){mask=d.mask;touch=d.touch;}
-  else if(d.type==='resume'&&loaded&&!running){running=true;next=performance.now();fpsStart=next;frames=0;loop();}
+  else if(d.type==='resume'&&loaded&&!running){
+   setRenderScale(d.renderScale);
+   running=true;next=performance.now();fpsStart=next;frames=0;loop();
+  }
   else if(d.type==='pause'){running=false;clearTimeout(timer);mask=0;touch=null;audioPending=new Int16Array();if(loaded)sendSave(d.id,true,d.captureState);}
   else if(d.type==='save')sendSave(d.id,d.persist!==false,d.captureState);
   else if(d.type==='saveAck'&&pendingSaves.has(d.saveToken)){

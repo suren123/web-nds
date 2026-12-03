@@ -1,5 +1,5 @@
-import {dbEntries, dbGet, dbMutate, dbPut, legacyRomIdentity, romIdentity} from './storage.mjs?v=0.0.1-pwa19';
-import {validState} from './layout.mjs?v=0.0.1-pwa19';
+import {dbEntries, dbGet, dbMutate, dbPut, legacyRomIdentity, romIdentity} from './storage.mjs?v=0.0.1-pwa20';
+import {validState} from './layout.mjs?v=0.0.1-pwa20';
 
 export const GAME_ID = /^sha256-[a-f0-9]{64}-\d+$/;
 export const DEFAULT_LAYOUT_KEY = 'layout:default';
@@ -108,6 +108,17 @@ export async function listGames() {
 
 export function getGame(id) {
  return dbGet(gameKey(id));
+}
+
+export function putGameRenderScale(id, renderScale) {
+ if (![1, 1.5, 2].includes(renderScale)) throw Error('画面分辨率无效');
+ const key = gameKey(id);
+ return dbMutate([key], records => {
+  const game = records.get(key);
+  if (!game) throw Error('找不到这款游戏');
+  const updated = {...game, renderScale};
+  return {puts: [[key, updated]], result: updated};
+ });
 }
 
 export async function getGameFile(id) {

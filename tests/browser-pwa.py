@@ -36,6 +36,12 @@ window.Worker = class extends BrowserWorker {
     constructor(url, options) {
         super(url, options);
         this.isNDSCore = String(url).includes('nds-worker.js');
+        if (this.isNDSCore) this.addEventListener('message', ({data}) => {
+            if (data.type !== 'frame' || !data.scales) return;
+            const width = 256 * data.scales[0], height = 192 * data.scales[0];
+            const center = (Math.floor(height / 2) * width + Math.floor(width / 2)) * 4;
+            window.testVideo = {scales: data.scales, bytes: data.pixels.length, center: [...data.pixels.slice(center, center + 3)]};
+        });
     }
     postMessage(event, ...rest) {
         if (this.isNDSCore && ['load', 'resume', 'pause', 'input', 'save'].includes(event.type)) {
@@ -189,6 +195,41 @@ async def import_game(page, rom):
         await page.locator("#chooseROM").click()
     await (await event.value).set_files(rom)
     await expect(page.locator("#detailPage")).to_be_visible(timeout=20000)
+
+
+async def check_render_resolution(page, root):
+    triangle = root / "3D Triangle.nds"
+    subprocess.run(["python3", str(PROJECT / "tests/homebrew-rom.py"), str(triangle), "--3d"], check=True)
+    await enter_landscape(page)
+    await import_game(page, triangle)
+    await expect(page.locator("#detailRenderScale")).to_have_value("1")
+    await page.locator("#detailRenderScale").select_option("1.5")
+    await page.locator("#playGame").click()
+
+    async def expect_frame(scale):
+        await page.wait_for_function("""scale => {
+            const frame = window.testVideo;
+            return frame?.scales[0] === scale && frame.scales[1] === 1 &&
+                frame.bytes === (scale * scale + 1) * 256 * 192 * 4 &&
+                frame.center[0] > 200 && frame.center[2] < 80;
+        }""", arg=scale, timeout=20000)
+
+    await expect_frame(1.5)
+    await page.locator("#exitFocus").click()
+    await expect(page.locator("#pauseRenderScale")).to_have_value("1.5")
+    await page.locator("#pauseRenderScale").select_option("2")
+    await page.locator("#resumeGame").click()
+    await expect_frame(2)
+    await pause_and_exit(page)
+    await page.reload()
+    await page.locator("#recentROM").click()
+    await expect_frame(2)
+    assert await page.evaluate("testCoreMessages.filter(x => x.type === 'load').map(x => x.hasSnapshot)") == [True]
+
+    await page.locator("#exitFocus").click()
+    await page.locator("#pauseRenderScale").select_option("1")
+    await page.locator("#resumeGame").click()
+    await expect_frame(1)
 
 
 async def rotate(page, viewport):
@@ -613,7 +654,7 @@ async def run(root, server, current, initial, source, candidate, baseline, versi
             print("PASS browser: selected-game save management, removal and backup compatibility", flush=True)
             await back_to_library(page)
             await page.locator("#openSettings").click()
-            await check_press_feedback(page, page.locator(".switch-row").first)
+            await check_press_feedback(page, page.locator("#settingsPage .switch-row").first)
             await page.locator("#showFPS").check()
             await expect(page.locator("#offlineStatus")).to_be_empty()
             await page.get_by_role("button", name="检查应用文件").click()
@@ -654,12 +695,14 @@ async def run(root, server, current, initial, source, candidate, baseline, versi
 
             clean_context = await browser.new_context(viewport=PORTRAIT, user_agent=IPHONE_UA, is_mobile=True)
             try:
+                await clean_context.add_init_script(WORKER_OBSERVER)
                 empty = await clean_context.new_page()
                 empty.on("pageerror", lambda error: errors.append(str(error)))
                 await empty.goto(base)
                 await expect(empty.locator("#importEmpty")).to_be_visible()
                 await expect(empty.locator("#recentCard")).to_be_hidden()
                 await expect(empty.locator("#gameGrid button[data-game-id]")).to_have_count(0)
+                await check_render_resolution(empty, root)
             finally:
                 await clean_context.close()
             assert not errors, errors
@@ -668,6 +711,7 @@ async def run(root, server, current, initial, source, candidate, baseline, versi
                 "empty_library": True, "multi_rom_dedup": True, "per_game_layout": True, "offline_relaunch": True,
                 "portrait_gate": True, "rotation_releases_input_and_resumes": True, "floating_stick": True,
                 "background_save_committed": True, "snapshot_resumed_offline": True,
+                "real_3d_resolution_switching_and_snapshot_restore": True,
                 "touch_feedback": True, "settings_preserved_on_update": True,
                 "save_import_export": True, "rom_removal_preserves_data": True,
                 "backup_compatibility": True, "controlled_dual_client_update": True,

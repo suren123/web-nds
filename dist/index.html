@@ -8,7 +8,7 @@
  <meta name="apple-mobile-web-app-title" content="Web NDS">
  <title>Web NDS</title>
  <meta name="description" content="带游戏库和可调触控的 NDS 模拟器。">
- <link rel="stylesheet" href="style.css?v=0.0.1-pwa19">
+ <link rel="stylesheet" href="style.css?v=0.0.1-pwa20">
  <link rel="manifest" href="manifest.webmanifest">
  <link rel="apple-touch-icon" href="icon-192.png">
 </head>
@@ -66,6 +66,9 @@
     <button id="readSave" class="action-row" type="button">读取存档</button>
     <button id="viewSaves" class="action-row" type="button">查看存档</button>
     <button id="open" class="action-row" type="button">按键设置</button>
+    <label class="switch-row render-scale-row">渲染分辨率
+     <select id="detailRenderScale"><option value="1">原生 (1×)</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+    </label>
    </div>
    <button id="forgetROM" class="secondary-button detail-remove" type="button">移除游戏</button>
   </div>
@@ -127,7 +130,7 @@
    </details>
    <details class="data-details">
     <summary>关于 Web NDS</summary>
-    <p>Web NDS 0.0.1 · pwa19</p>
+    <p>Web NDS 0.0.1 · pwa20</p>
     <p><a href="core/NOTICE.html" target="_blank" rel="noopener">内核来源与开源许可</a></p>
    </details>
   </section>
@@ -218,6 +221,9 @@
    <div class="action-stack">
     <button id="saveSnapshot" class="action-row" type="button">保存快照</button>
     <button id="pauseControls" class="action-row" type="button">调整触控</button>
+    <label class="switch-row render-scale-row">渲染分辨率
+     <select id="pauseRenderScale"><option value="1">原生 (1×)</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+    </label>
     <button id="pauseMute" class="action-row" type="button" aria-pressed="false">静音</button>
     <button id="pauseExport" class="action-row" type="button" hidden>导出存档</button>
     <button id="pauseLibrary" class="action-row" type="button">返回游戏库</button>
@@ -232,6 +238,6 @@
   </div>
  </dialog>
  <div id="toast" role="status"></div>
- <script type="module" src="app.mjs?v=0.0.1-pwa19"></script>
+ <script type="module" src="app.mjs?v=0.0.1-pwa20"></script>
 </body>
 </html>
