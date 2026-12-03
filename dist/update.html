@@ -7,8 +7,8 @@
  <meta name="apple-mobile-web-app-capable" content="yes">
  <meta name="apple-mobile-web-app-title" content="Web NDS">
  <title>Web NDS</title>
- <meta name="description" content="离线 NDS 游戏库和可调触控模拟器。">
- <link rel="stylesheet" href="style.css?v=0.0.1-pwa15">
+ <meta name="description" content="带游戏库和可调触控的 NDS 模拟器。">
+ <link rel="stylesheet" href="style.css?v=0.0.1-pwa16">
  <link rel="manifest" href="manifest.webmanifest">
  <link rel="apple-touch-icon" href="icon-192.png">
 </head>
@@ -46,7 +46,6 @@
     <div id="recentCover" class="game-cover" aria-hidden="true"></div>
     <div class="recent-content-main">
      <strong id="recentTitle" class="recent-title"></strong>
-     <span class="offline-label">可离线</span>
      <button id="recentROM" class="primary" type="button">继续上次</button>
     </div>
    </div>
@@ -61,7 +60,6 @@
   <div id="detailCover" class="game-cover detail-cover" aria-hidden="true"></div>
   <div class="detail-content">
    <h2 id="detailTitle" class="detail-title"></h2>
-   <span id="detailOffline" class="offline-label">可离线</span>
    <button id="playGame" class="primary wide play-button" type="button"><span aria-hidden="true">▶</span> 继续游戏</button>
    <p id="detailStatus" class="notice" role="status"></p>
    <div class="action-stack">
@@ -69,7 +67,7 @@
     <button id="viewSaves" class="action-row" type="button">查看存档</button>
     <button id="open" class="action-row" type="button">按键设置</button>
    </div>
-   <button id="forgetROM" class="secondary-button detail-remove" type="button">移除离线游戏</button>
+   <button id="forgetROM" class="secondary-button detail-remove" type="button">移除游戏</button>
   </div>
  </main>
 
@@ -103,10 +101,10 @@
    <div class="action-stack"><button id="defaultLayout" class="action-row" type="button">新游戏默认布局</button></div>
   </section>
   <section class="settings-group data-settings" aria-labelledby="dataSettingsHeading">
-   <h2 id="dataSettingsHeading">离线与数据</h2>
+   <h2 id="dataSettingsHeading">应用与数据</h2>
    <div class="action-stack">
     <button id="updateApp" class="action-row" type="button">检查更新</button>
-    <button id="checkOffline" class="action-row" type="button">检查离线文件</button>
+    <button id="checkOffline" class="action-row" type="button">检查应用文件</button>
    </div>
    <p id="offlineStatus" class="notice" role="status"></p>
    <details class="data-details">
@@ -126,7 +124,7 @@
    </details>
    <details class="data-details">
     <summary>关于 Web NDS</summary>
-    <p>Web NDS 0.0.1 · pwa15</p>
+    <p>Web NDS 0.0.1 · pwa16</p>
     <p><a href="core/NOTICE.html" target="_blank" rel="noopener">内核来源与开源许可</a></p>
    </details>
   </section>
@@ -229,6 +227,6 @@
   </div>
  </dialog>
  <div id="toast" role="status"></div>
- <script type="module" src="app.mjs?v=0.0.1-pwa15"></script>
+ <script type="module" src="app.mjs?v=0.0.1-pwa16"></script>
 </body>
 </html>

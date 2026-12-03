@@ -493,6 +493,7 @@ async def run(root, server, current, initial, source, candidate, baseline, versi
             print("PASS browser: reads legacy game and its controls after startup", flush=True)
 
             await game_card(page, id_one).click()
+            await expect(page.locator("#detailPage").get_by_text("可离线", exact=True)).to_have_count(0)
             await check_rotation_gate(page, "#open")
             await enter_landscape(page)
             await edit_layout(page, LEGACY_OPACITY, 42, new_stick_mode="floating")
@@ -524,12 +525,18 @@ async def run(root, server, current, initial, source, candidate, baseline, versi
             await check_rotate_while_playing(page, legacy)
             await pause_and_exit(page)
             await expect(page.locator("#recentROM")).to_be_visible()
+            await expect(page.locator("#recentCard").get_by_text("可离线", exact=True)).to_have_count(0)
             assert await read_record(page, "save:" + id_one), "legacy save should be copied"
             await context.set_offline(False)
             print("PASS browser: offline launch, portrait gate and touch release on rotation", flush=True)
 
             await check_backups_and_saves(page, root, legacy, one, two, id_one, id_two)
             print("PASS browser: selected-game save management, removal and backup compatibility", flush=True)
+            await back_to_library(page)
+            await page.locator("#openSettings").click()
+            await expect(page.locator("#offlineStatus")).to_be_empty()
+            await page.get_by_role("button", name="检查应用文件").click()
+            await expect(page.locator("#offlineStatus")).to_have_text("应用文件校验通过")
             await back_to_library(page)
             await page.locator("#recentROM").click()
             await wait_running(page)

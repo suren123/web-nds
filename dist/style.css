@@ -112,8 +112,6 @@ h3 { font-size: 15px; }
 .recent-content-main { min-width: 0; display: grid; align-content: start; gap: 4px; }
 .recent-title { overflow-wrap: anywhere; }
 #recentROM { justify-self: stretch; margin-top: 5px; }
-.offline-label { display: inline-flex; gap: 5px; align-items: center; color: var(--accent); font-size: 13px; font-weight: 650; }
-.offline-label::before { content: "✓"; }
 .game-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .game-card {
   display: grid;
@@ -128,7 +126,6 @@ h3 { font-size: 15px; }
   text-align: left;
 }
 .game-card-title { display: block; padding: 10px 11px; line-height: 1.35; overflow-wrap: anywhere; }
-.game-card-status { color: var(--muted); font-size: 12px; padding: 0 11px 10px; }
 .game-cover {
   --cover-tint: #31535c;
   position: relative;

@@ -1,11 +1,11 @@
-import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa15';
-import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa15';
-import {installViewport} from './viewport.mjs?v=0.0.1-pwa15';
-import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa15';
-import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa15';
-import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa15';
-import {migrateLibrary,listGames,importGame,getGameFile,removeGameROM,markPlayed,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave} from './library.mjs?v=0.0.1-pwa15';
-import {W,H,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,held,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa15';
+import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa16';
+import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa16';
+import {installViewport} from './viewport.mjs?v=0.0.1-pwa16';
+import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa16';
+import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa16';
+import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa16';
+import {migrateLibrary,listGames,importGame,getGameFile,removeGameROM,markPlayed,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave} from './library.mjs?v=0.0.1-pwa16';
+import {W,H,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,held,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa16';
 const $=s=>document.querySelector(s),board=$('#board'),STORAGE='court-touch-layout-v1',controlLayers=new Map();
 let ctx=board.getContext('2d');
 // Keep backing buffers independent of Safari's animated viewport. CSS scales the canvas.
@@ -394,7 +394,6 @@ function openDetail(game){
  selectedGame=game;
  currentSave=null;
  $('#detailTitle').textContent=gameName(game);
- $('#detailOffline').textContent=game.hasROM?'可离线':'未保留离线文件';
  $('#forgetROM').hidden=!game.hasROM;
  renderCover($('#detailCover'),game);
  showView('detail');
@@ -574,7 +573,7 @@ async function beginPlay(game,restart){
   const profile=await getGameLayout(game.id)||defaultLayout;
   if(gameId!==game.id||!engine.loaded||restart){
    const file=await getGameFile(game.id);
-   if(!file)throw Error('离线文件已移除，请重新导入游戏');
+   if(!file)throw Error('找不到游戏文件，请重新导入');
    release();
    engine.pause();
    await persistCurrent();
@@ -670,7 +669,7 @@ $('#romFile').onchange=e=>{
 };
 $('#forgetROM').onclick=()=>{
  const game=selectedGame;
- if(busy||!game?.hasROM||!confirm('移除「'+gameName(game)+'」的离线文件？存档和按键会保留。'))return;
+ if(busy||!game?.hasROM||!confirm('移除「'+gameName(game)+'」的游戏文件？存档和按键设置会保留。'))return;
  return runBusy(async()=>{
   if(gameId===game.id){
    engine.pause();
@@ -683,7 +682,7 @@ $('#forgetROM').onclick=()=>{
   await removeGameROM(game.id);
   await refreshLibrary();
   showView('library');
-  toast('已移除离线文件');
+  toast('已移除游戏');
  });
 };
 
@@ -786,7 +785,7 @@ document.addEventListener('visibilitychange',()=>{
   }
  }else handleOrientation();
 });
-const BUILD='0.0.1-pwa15';
+const BUILD='0.0.1-pwa16';
 let swRegistration,allowUpdateReload=false;
 function askWorker(worker,message){return new Promise((resolve,reject)=>{if(!worker){reject(Error('离线服务尚未准备好'));return;}const channel=new MessageChannel(),timer=setTimeout(()=>{channel.port1.close();reject(Error('离线服务响应超时'));},30000);channel.port1.onmessage=({data})=>{clearTimeout(timer);channel.port1.close();resolve(data);};worker.postMessage(message,[channel.port2]);});}
 async function registration(){if(!('serviceWorker' in navigator))throw Error('此浏览器不支持离线缓存');return swRegistration||=await navigator.serviceWorker.register('sw.js',{updateViaCache:'none'});}
@@ -799,18 +798,21 @@ async function activeWorker(reg){
  }
  return reg.active;
 }
-async function offlineStatus(){
+async function checkAppFiles(report=false){
  const status=$('#offlineStatus');
- status.textContent='正在核验离线文件…';
+ if(report)status.textContent='正在检查应用文件…';
+ let message='';
  try{
   const worker=await activeWorker(await registration());
   const result=await askWorker(worker,{type:'status',repair:navigator.onLine===true});
-  status.textContent=result.ready?'离线文件校验通过 · '+result.version:'缓存不完整或损坏，请联网后重新检查';
- }catch(error){status.textContent=error.message;}
+  if(!result.ready)message='缓存不完整或损坏，请联网后重新检查';
+  else if(report)message='应用文件校验通过';
+ }catch(error){message=error.message;}
+ if(report||!status.textContent)status.textContent=message;
 }
 async function waitForUpdate(reg){if(reg.waiting)return reg.waiting;await reg.update();if(reg.waiting)return reg.waiting;if(!reg.installing)return null;const installing=reg.installing;return await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('新版下载超时，请保持联网后重试')),60000);const done=()=>{if(installing.state==='installed'){clearTimeout(timer);resolve(reg.waiting);}else if(installing.state==='redundant'){clearTimeout(timer);reject(Error('新版校验失败，请稍后重试'));}};installing.addEventListener('statechange',done);done();});}
 navigator.serviceWorker?.addEventListener?.('controllerchange',()=>{if(allowUpdateReload){allowUpdateReload=false;location.reload();}});
-$('#checkOffline').onclick=offlineStatus;
+$('#checkOffline').onclick=()=>checkAppFiles(true);
 $('#updateApp').onclick=()=>runBusy(async()=>{
  if(!await flushLayout())throw Error('布局尚未保存，请先导出布局');
  engine.pause();
@@ -894,4 +896,4 @@ showView('library');
 appReady=true;
 requestAnimationFrame(draw);
 const libraryReady=initializeLibrary();
-offlineStatus();
+checkAppFiles();
