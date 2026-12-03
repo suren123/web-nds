@@ -72,7 +72,7 @@ h3 { font-size: 15px; }
   position: sticky;
   top: 0;
   z-index: 5;
-  padding-top: var(--game-safe-top);
+  padding-top: env(safe-area-inset-top, 0px);
   background: var(--header);
 }
 .app-bar-inner {
@@ -309,6 +309,7 @@ select, #customName, textarea {
   font-size: 16px;
 }
 select { padding-right: 16px; }
+#stickMode { margin-bottom: 10px; }
 #controls { display: grid; gap: 12px; margin-top: 10px; }
 .control-head { display: flex; align-items: center; justify-content: space-between; gap: 5px; font-size: 13px; }
 .control-head label { min-width: 0; overflow-wrap: anywhere; }

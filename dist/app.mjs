@@ -1,11 +1,11 @@
-import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa14';
-import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa14';
-import {installViewport} from './viewport.mjs?v=0.0.1-pwa14';
-import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa14';
-import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa14';
-import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa14';
-import {migrateLibrary,listGames,importGame,getGameFile,removeGameROM,markPlayed,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave} from './library.mjs?v=0.0.1-pwa14';
-import {W,H,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,held,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa14';
+import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa15';
+import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa15';
+import {installViewport} from './viewport.mjs?v=0.0.1-pwa15';
+import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa15';
+import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa15';
+import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa15';
+import {migrateLibrary,listGames,importGame,getGameFile,removeGameROM,markPlayed,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave} from './library.mjs?v=0.0.1-pwa15';
+import {W,H,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,held,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa15';
 const $=s=>document.querySelector(s),board=$('#board'),STORAGE='court-touch-layout-v1',controlLayers=new Map();
 let ctx=board.getContext('2d');
 // Keep backing buffers independent of Safari's animated viewport. CSS scales the canvas.
@@ -25,7 +25,7 @@ if(/iPhone/i.test(navigator.userAgent||''))document.body.classList.add('iphone')
 let state=clone(DEFAULT),selected='dpad',pointers=new Map(),keys=new Set(),history=[],drag=null,saveTimer,toastTimer,active=new Set(),guides=[],multi=new Set(),multiMode=false;
 let defaultLayout,layoutGameId=null,layoutRevision=0,writtenRevision=0,layoutWrites=Promise.resolve(true);
 let layoutRecovery=null,layoutNotice='';
-try{const saved=localStorage.getItem(STORAGE);if(saved){layoutRecovery=localStorage.getItem('court-layout-recovery');try{const raw=JSON.parse(saved);state=validState(raw);if(raw.version<3)placeAddedControls(state);if(raw.version===1)arrangeRows(state);if(raw.version===4&&JSON.stringify(raw)!==JSON.stringify(state))layoutNotice='已修复布局边界并保留原始备份';}catch{layoutRecovery=saved;layoutNotice='保存的布局无法读取，已保留原始备份，可在本机数据中导出';}if(layoutNotice){localStorage.setItem('court-layout-recovery',saved);layoutRecovery=saved;}}}catch{}
+try{const saved=localStorage.getItem(STORAGE);if(saved){layoutRecovery=localStorage.getItem('court-layout-recovery');try{const raw=JSON.parse(saved);state=validState(raw);if(raw.version<3)placeAddedControls(state);if(raw.version===1)arrangeRows(state);if(raw.version===4&&JSON.stringify({...raw,stickMode:state.stickMode})!==JSON.stringify(state))layoutNotice='已修复布局边界并保留原始备份';}catch{layoutRecovery=saved;layoutNotice='保存的布局无法读取，已保留原始备份，可在本机数据中导出';}if(layoutNotice){localStorage.setItem('court-layout-recovery',saved);layoutRecovery=saved;}}}catch{}
 
 const names={dpad:'圆形摇杆',face:'ABXY',comboA:'自定义 1',comboB:'自定义 2',custom3:'自定义 3',custom4:'自定义 4',l:'L',r:'R',a:'A',b:'B',x:'X',y:'Y',menu:'MENU',select:'SELECT',start:'START',swap:'换屏键',main:'中央大屏',mini:'左上小屏',边界:'画布边界'};
 function toast(message){
@@ -90,11 +90,20 @@ $('#resetLayout').onclick=()=>{
 $('#swap').onclick=swap;
 $('#rows').onclick=()=>{remember();arrangeRows(state);updated();syncControls();toast('ABXY 已排成两行，其他按键保持原位');};
 $('#allOpacity').addEventListener('pointerdown',remember);$('#allOpacity').addEventListener('keydown',e=>{if(!e.repeat)remember();});$('#allOpacity').oninput=e=>{const n=Number(e.target.value);if(!Number.isFinite(n))return;applyOpacity(state,Math.max(0,Math.min(100,Math.round(n))));updated();syncControlValues();};
+$('#stickMode').onchange=e=>{
+ remember();
+ state.stickMode=e.target.value;
+ updated();
+ syncControls();
+};
 $('#selected').onchange=e=>{selected=e.target.value;syncControls();};
 $('#undo').onclick=()=>{if(!history.length){toast('还没有可撤销的调整');return;}state=history.pop();updated();syncControls();toast('已撤销');};
 document.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>{remember();state=clone(DEFAULT);if(b.dataset.preset==='large'){state.dpad={x:60,y:214,size:160,padding:0,opacity:100};state.faces.forEach(f=>{f.x+=2;f.y+=2;f.size=58;f.padding=0;});}updated();syncControls();toast('已切换预设，可用“撤销调整”恢复');});
 const getObject=()=>objectFor(state,selected);
-function fields(){if(selected==='dpad')return[['size','摇杆直径',48,200],['padding','触控半径外扩',0,64],['x','水平位置',0,W],['y','垂直位置',0,H]];
+function fields(){if(selected==='dpad'){
+ const size=['size','摇杆直径',48,200];
+ return state.stickMode==='floating'?[size]:[size,['padding','触控半径外扩',0,64],['x','水平位置',0,W],['y','垂直位置',0,H]];
+ }
  if(isCircle(selected))return[['circleSize','圆键统一直径',24,96],['padding','触控外扩（每边）',0,32],['x','水平位置',0,W],['y','垂直位置',0,H]];
  if(['main','mini'].includes(selected))return[['width','画面宽度（保持 4:3）',80,500],['x','水平位置',0,W],['y','垂直位置',0,H]];
  return [['width','按钮宽度',36,240],['height','按钮高度',24,100],['padding','触控外扩（每边）',0,30],['x','水平位置',0,W],['y','垂直位置',0,H]];}
@@ -117,10 +126,10 @@ function syncControls(){refreshControlList();const container=$('#controls');cont
   range.addEventListener('pointerdown',remember);range.addEventListener('keydown',e=>{if(!e.repeat)remember();});range.oninput=e=>setValue(key,+e.target.value,min,max);num.onfocus=remember;num.onchange=e=>{setValue(key,Number(e.target.value),min,max);syncControlValues();};dec.onclick=()=>{remember();setValue(key,fieldValue(key)-1,min,max);};inc.onclick=()=>{remember();setValue(key,fieldValue(key)+1,min,max);};wrap.append(head,range);
   (key==='x'||key==='y'?position:container).append(wrap);
  }
- container.append(position);
+ if(selected!=='dpad'||state.stickMode!=='floating')container.append(position);
  syncControlValues();syncEditor();check();}
-function updateReadout(){const o=getObject();let description;if(selected==='dpad')description=`摇杆直径 ${o.size} · 圆形触控直径 ${o.size+2*o.padding}`;else if(isCircle(selected))description=`圆键直径 ${state.circleSize} · 圆形触控直径 ${state.circleSize+2*o.padding} · 圆键大小同步`;else if(['main','mini'].includes(selected))description=`画面 ${o.width} × ${o.width*.75} · 比例 4:3`;else description=`可见 ${o.width} × ${o.height} · ${['l','r'].includes(selected)?'L / R':'顶部四键'}大小同步`;$('#sizeReadout').textContent=description;}
-function exportData(){return {app:'Web NDS',version:4,referenceSize:{width:W,height:H},device:'iPhone 17 Pro landscape',savedAt:new Date().toISOString(),layout:state,deltaMapping:deltaMapping(state),warnings:conflicts(state),note:'网页布局参数；摇杆使用圆形触控。deltaMapping 仅作位置尺寸参考，不包含网页摇杆的圆形触控逻辑。'};}
+function updateReadout(){const o=getObject();let description;if(selected==='dpad')description=state.stickMode==='floating'?`摇杆直径 ${o.size} · 左半屏可起杆`:`摇杆直径 ${o.size} · 圆形触控直径 ${o.size+2*o.padding}`;else if(isCircle(selected))description=`圆键直径 ${state.circleSize} · 圆形触控直径 ${state.circleSize+2*o.padding} · 圆键大小同步`;else if(['main','mini'].includes(selected))description=`画面 ${o.width} × ${o.width*.75} · 比例 4:3`;else description=`可见 ${o.width} × ${o.height} · ${['l','r'].includes(selected)?'L / R':'顶部四键'}大小同步`;$('#sizeReadout').textContent=description;}
+function exportData(){return {app:'Web NDS',version:4,referenceSize:{width:W,height:H},device:'iPhone 17 Pro landscape',savedAt:new Date().toISOString(),layout:state,deltaMapping:deltaMapping(state),warnings:conflicts(state),note:'网页布局参数。deltaMapping 仅作固定摇杆的位置和尺寸参考。'};}
 function json(){return JSON.stringify(exportData(),null,2);}
 $('#download').onclick=()=>{const blob=new Blob([json()],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Web-NDS-layout.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);toast('已导出；可把 JSON 文件发回聊天');};
 $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(json());toast('已复制完整布局参数');}catch{const t=$('#fallback');t.hidden=false;t.value=json();t.focus();t.select();toast('请长按下方文本框，选择全选并复制');}};
@@ -162,11 +171,17 @@ board.addEventListener('pointerdown',e=>{
   return;
  }
  if(view!=='game'||!engine.running||$('#gameDialog').open)return;
+ const floating=state.stickMode==='floating';
+ if(floating)p.stick=false;
  const r=hit(state,p);
  if(r?.id==='menu'){openPause();return;}
  if(r?.id==='swap'){swap();return;}
- p.stick=r?.id==='dpad';
- if(p.stick&&[...pointers.values()].some(v=>v.stick))p.ignored=true;
+ if(floating&&!r?.kind&&!r?.touch&&contains(FLOATING_STICK_ZONE,p)){
+  p.stickOrigin={x:p.x,y:p.y};
+ }
+ if(floating&&r?.touch)p.stylusId=r.id;
+ p.stick=Boolean(p.stickOrigin)||r?.id==='dpad';
+ if(p.stick&&[...pointers.values()].some(v=>v.stick&&!v.ignored))p.ignored=true;
  pointers.set(e.pointerId,p);
  updateActive();
 });
@@ -191,8 +206,7 @@ board.addEventListener('pointermove',e=>{
  }
  if(pointers.has(e.pointerId)){
   e.preventDefault();
-  const previous=pointers.get(e.pointerId);
-  pointers.set(e.pointerId,{...point(e),stick:previous.stick,ignored:previous.ignored});
+  Object.assign(pointers.get(e.pointerId),point(e));
   updateActive();
  }
 });
@@ -253,11 +267,24 @@ function draw(){
   if(s.touch)for(const p of pointers.values())if(contains(s,p)&&hit(state,p)?.id===s.id){ctx.strokeStyle='#c4ec72';ctx.lineWidth=2;ctx.beginPath();ctx.arc(p.x,p.y,12,0,Math.PI*2);ctx.stroke();}ctx.restore();
  }
  if(view==='editor'&&state.editor.grid){ctx.strokeStyle='#b8e59628';ctx.lineWidth=.6;ctx.beginPath();for(let x=0;x<=W;x+=state.editor.gridSize){ctx.moveTo(x,0);ctx.lineTo(x,H);}for(let y=0;y<=H;y+=state.editor.gridSize){ctx.moveTo(0,y);ctx.lineTo(W,y);}ctx.stroke();}
- const all=rects(state);for(const r of all){const on=r.kind==='dpad'?['up','down','left','right'].some(k=>active.has(k)):r.inputs.length>0&&r.inputs.every(k=>active.has(k));const isCombo=r.kind==='custom';const shade=r.color||(isCombo?(r.id==='comboA'?'lime':'blue'):'dark');let color=isCircle(r.id)?{dark:on?'#386772':'#163844',lime:'#c4ec72',blue:'#8ad6e8'}[shade]:(on?'#386772':'#163844');const ink=isCircle(r.id)&&shade!=='dark'?'#102a35':'#e9f3ed';
+ const all=rects(state);
+ const stickPointer=[...pointers.values()].find(p=>p.stick&&!p.ignored);
+ const touchedStick=stickPointer&&hit(state,stickPointer);
+ if(state.stickMode==='floating'){
+  all.shift();
+  if(touchedStick)all.unshift(touchedStick);
+  if(view==='editor'){
+   const {width,height}=FLOATING_STICK_ZONE;
+   ctx.fillStyle='#8ad6e812';ctx.fillRect(0,0,width,height);
+   ctx.strokeStyle='#8ad6e8';ctx.lineWidth=1;ctx.setLineDash([5,4]);
+   ctx.beginPath();ctx.moveTo(width,0);ctx.lineTo(width,height);ctx.stroke();ctx.setLineDash([]);
+  }
+ }
+ for(const r of all){const on=r.kind==='dpad'?['up','down','left','right'].some(k=>active.has(k)):r.inputs.length>0&&r.inputs.every(k=>active.has(k));const isCombo=r.kind==='custom';const shade=r.color||(isCombo?(r.id==='comboA'?'lime':'blue'):'dark');let color=isCircle(r.id)?{dark:on?'#386772':'#163844',lime:'#c4ec72',blue:'#8ad6e8'}[shade]:(on?'#386772':'#163844');const ink=isCircle(r.id)&&shade!=='dark'?'#102a35':'#e9f3ed';
   const mainContext=ctx,pad=6,ratio=board.width/W,lw=r.width+pad*2,lh=r.height+pad*2;
   let layer=controlLayers.get(r.id);if(!layer){const canvas=document.createElement('canvas');layer={canvas,context:canvas.getContext('2d')};controlLayers.set(r.id,layer);}
   const width=Math.ceil(lw*ratio),height=Math.ceil(lh*ratio);if(layer.canvas.width!==width||layer.canvas.height!==height){layer.canvas.width=width;layer.canvas.height=height;}
-  const finger=r.kind==='dpad'?[...pointers.values()].find(p=>!p.ignored&&hit(state,p)?.id==='dpad'):null;
+  const finger=r.kind==='dpad'&&touchedStick?stickPointer:null;
   const layerKey=JSON.stringify([r.kind,r.label,r.customLabel,r.color,r.x,r.y,r.width,r.height,on,finger?.x,finger?.y,r.kind==='dpad'?[...active].filter(k=>['up','down','left','right'].includes(k)):null]);
   if(layer.key!==layerKey){ctx=layer.context;ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,width,height);ctx.setTransform(width/lw,0,0,height/lh,-(r.x-pad)*width/lw,-(r.y-pad)*height/lh);
   if(r.kind==='dpad'){
@@ -759,7 +786,7 @@ document.addEventListener('visibilitychange',()=>{
   }
  }else handleOrientation();
 });
-const BUILD='0.0.1-pwa14';
+const BUILD='0.0.1-pwa15';
 let swRegistration,allowUpdateReload=false;
 function askWorker(worker,message){return new Promise((resolve,reject)=>{if(!worker){reject(Error('离线服务尚未准备好'));return;}const channel=new MessageChannel(),timer=setTimeout(()=>{channel.port1.close();reject(Error('离线服务响应超时'));},30000);channel.port1.onmessage=({data})=>{clearTimeout(timer);channel.port1.close();resolve(data);};worker.postMessage(message,[channel.port2]);});}
 async function registration(){if(!('serviceWorker' in navigator))throw Error('此浏览器不支持离线缓存');return swRegistration||=await navigator.serviceWorker.register('sw.js',{updateViaCache:'none'});}
@@ -835,6 +862,7 @@ refreshScreenButtons();
 function drawCustomLabel(r,color='#102a35'){const cx=r.x+r.width/2,cy=r.y+r.height/2;if(r.customLabel){text(r.customLabel,cx,cy,Math.min(16,r.width/Math.max(3,r.customLabel.length*.65)),color,undefined,700);return;}const labels=r.inputs.map(k=>k.toUpperCase());if(labels.length===3){text(labels.slice(0,2).join('+'),cx,cy-r.height*.15,r.width*.18,color,undefined,700);text(labels[2],cx,cy+r.height*.18,r.width*.28,color,undefined,700);}else if(labels.length<=2){text(labels.join('+')||'未设置',cx,cy,labels.length?Math.min(18,r.width/(labels.join('+').length*.65)):12,color,undefined,700);}else{text('组合',cx,cy-6,12,color,undefined,700);text(labels.length+' 键',cx,cy+10,11,color);}}
 function syncSelection(){$('#selectionCount').textContent='已选 '+multi.size+' 个按键';$('#multiSelect').setAttribute('aria-pressed',multiMode);for(const el of document.querySelectorAll('[data-select-control]'))el.checked=multi.has(el.dataset.selectControl);}
 function syncEditor(){
+ $('#stickMode').value=state.stickMode;
  $('#gridEnabled').checked=state.editor.grid;$('#snapEnabled').checked=state.editor.snap;$('#gridStep').value=state.editor.gridSize;
  const editable=isCircle(selected);$('#customEditor').hidden=!editable;
  if(editable){const b=getObject();$('#controlColor').value=b.color||(isCustom(selected)?(selected==='comboA'?'lime':'blue'):'dark');$('#customName').value=b.customLabel||'';$('#combinationReadout').textContent=(b.inputs||[b.id]).length?'同时按住：'+(b.inputs||[b.id]).map(k=>k.toUpperCase()).join(' + '):'尚未设置，游戏中不会触发输入';for(const box of document.querySelectorAll('[data-combo-input]'))box.checked=(b.inputs||[b.id]).includes(box.dataset.comboInput);}

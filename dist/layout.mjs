@@ -1,5 +1,6 @@
 export const W=874,H=402;
-export const DEFAULT={"version":4,"hideBottom":false,"swapped":false,"dpad":{"x":76.5,"y":206,"size":164,"padding":46,"opacity":35},"faces":[{"id":"x","x":681.5,"y":225.5,"size":63,"padding":4,"opacity":35},{"id":"y","x":581.5,"y":225.5,"size":63,"padding":4,"opacity":35},{"id":"a","x":681.5,"y":313.5,"size":63,"padding":4,"opacity":35},{"id":"b","x":581.5,"y":313.5,"size":63,"padding":4,"opacity":35}],"screens":{"main":{"x":219,"y":10,"width":500},"mini":{"x":40,"y":16,"width":160}},"buttons":[{"id":"l","label":"L","x":48,"y":3,"width":170,"height":44,"padding":0,"inputs":["l"],"opacity":35},{"id":"r","label":"R","x":672,"y":3,"width":170,"height":44,"padding":0,"inputs":["r"],"opacity":35},{"id":"comboA","label":"L + R + A","x":681.5,"y":63.5,"width":63,"height":63,"padding":5,"inputs":["l","r","a"],"opacity":35,"customLabel":""},{"id":"comboB","label":"L + R + B","x":681.5,"y":142.5,"width":63,"height":63,"padding":4,"inputs":["l","r","b"],"opacity":35,"customLabel":""},{"id":"menu","label":"MENU","x":240,"y":3,"width":88,"height":36,"padding":0,"inputs":["menu"],"opacity":35},{"id":"select","label":"SELECT","x":344,"y":3,"width":88,"height":36,"padding":0,"inputs":["select"],"opacity":35},{"id":"start","label":"START","x":456,"y":3,"width":88,"height":36,"padding":0,"inputs":["start"],"opacity":35},{"id":"swap","label":"SWAP","x":556.5,"y":3,"width":88,"height":36,"padding":0,"inputs":["reverseScreens"],"opacity":35},{"id":"custom3","label":"L + R","x":581.5,"y":63.5,"width":63,"height":63,"padding":4,"inputs":["l","r"],"opacity":35,"customLabel":""},{"id":"custom4","label":"L + R + X","x":581.5,"y":142.5,"width":63,"height":63,"padding":4,"inputs":["l","r","x"],"opacity":35,"customLabel":""}],"controlsOpacity":35,"circleSize":63,"menuSize":{"width":88,"height":36},"shoulderSize":{"width":170,"height":44},"editor":{"grid":true,"snap":true,"gridSize":8}};
+export const FLOATING_STICK_ZONE={x:0,y:0,width:W/2,height:H};
+export const DEFAULT={"version":4,"hideBottom":false,"swapped":false,"dpad":{"x":76.5,"y":206,"size":164,"padding":46,"opacity":35},"faces":[{"id":"x","x":681.5,"y":225.5,"size":63,"padding":4,"opacity":35},{"id":"y","x":581.5,"y":225.5,"size":63,"padding":4,"opacity":35},{"id":"a","x":681.5,"y":313.5,"size":63,"padding":4,"opacity":35},{"id":"b","x":581.5,"y":313.5,"size":63,"padding":4,"opacity":35}],"screens":{"main":{"x":219,"y":10,"width":500},"mini":{"x":40,"y":16,"width":160}},"buttons":[{"id":"l","label":"L","x":48,"y":3,"width":170,"height":44,"padding":0,"inputs":["l"],"opacity":35},{"id":"r","label":"R","x":672,"y":3,"width":170,"height":44,"padding":0,"inputs":["r"],"opacity":35},{"id":"comboA","label":"L + R + A","x":681.5,"y":63.5,"width":63,"height":63,"padding":5,"inputs":["l","r","a"],"opacity":35,"customLabel":""},{"id":"comboB","label":"L + R + B","x":681.5,"y":142.5,"width":63,"height":63,"padding":4,"inputs":["l","r","b"],"opacity":35,"customLabel":""},{"id":"menu","label":"MENU","x":240,"y":3,"width":88,"height":36,"padding":0,"inputs":["menu"],"opacity":35},{"id":"select","label":"SELECT","x":344,"y":3,"width":88,"height":36,"padding":0,"inputs":["select"],"opacity":35},{"id":"start","label":"START","x":456,"y":3,"width":88,"height":36,"padding":0,"inputs":["start"],"opacity":35},{"id":"swap","label":"SWAP","x":556.5,"y":3,"width":88,"height":36,"padding":0,"inputs":["reverseScreens"],"opacity":35},{"id":"custom3","label":"L + R","x":581.5,"y":63.5,"width":63,"height":63,"padding":4,"inputs":["l","r"],"opacity":35,"customLabel":""},{"id":"custom4","label":"L + R + X","x":581.5,"y":142.5,"width":63,"height":63,"padding":4,"inputs":["l","r","x"],"opacity":35,"customLabel":""}],"controlsOpacity":35,"circleSize":63,"menuSize":{"width":88,"height":36},"shoulderSize":{"width":170,"height":44},"editor":{"grid":true,"snap":true,"gridSize":8},"stickMode":"fixed"};
 export const CUSTOM_IDS=['comboA','comboB','custom3','custom4'];
 export const isCustom=id=>CUSTOM_IDS.includes(id)||/^custom[0-9]+$/.test(id);
 export const isCircle=id=>['a','b','x','y'].includes(id)||isCustom(id);
@@ -17,10 +18,37 @@ export const expanded=r=>({x:r.x-r.padding,y:r.y-r.padding,width:r.width+2*r.pad
 export const contains=(r,p)=>r.shape==='circle'?Math.hypot(p.x-r.x-r.width/2,p.y-r.y-r.height/2)<=r.width/2:p.x>=r.x&&p.y>=r.y&&p.x<r.x+r.width&&p.y<r.y+r.height;
 export function overlap(a,b){if(a.shape==='circle'&&b.shape==='circle')return Math.hypot(a.x+a.width/2-b.x-b.width/2,a.y+a.height/2-b.y-b.height/2)<(a.width+b.width)/2;if(a.shape==='circle'||b.shape==='circle'){const c=a.shape==='circle'?a:b,r=c===a?b:a,cx=c.x+c.width/2,cy=c.y+c.height/2;return Math.hypot(cx-Math.max(r.x,Math.min(cx,r.x+r.width)),cy-Math.max(r.y,Math.min(cy,r.y+r.height)))<c.width/2;}return Math.min(a.x+a.width,b.x+b.width)-Math.max(a.x,b.x)>0.01&&Math.min(a.y+a.height,b.y+b.height)-Math.max(a.y,b.y)>0.01;}
 
-export function conflicts(s){const a=rects(s).map(r=>({...expanded(r),id:r.id,isScreen:false})).concat(screens(s).map(r=>({...r,isScreen:true})));const out=[];
+export function conflicts(s){const a=rects(s).filter(r=>r.kind!=='dpad'||s.stickMode!=='floating').map(r=>({...expanded(r),id:r.id,isScreen:false})).concat(screens(s).map(r=>({...r,isScreen:true})));const out=[];
  for(let i=0;i<a.length;i++){const r=a[i];if(r.x<0||r.y<0||r.x+r.width>W||r.y+r.height>H)out.push([r.id,'边界']);for(let j=i+1;j<a.length;j++)if(r.isScreen===a[j].isScreen&&overlap(r,a[j]))out.push([r.id,a[j].id]);}return out;}
-export function hit(s,p){if(p.ignored)return null;const a=rects(s);if(p.stick===true){const r=a[0];return contains(expanded(r),p)?r:null;}let found=a.filter(r=>(r.kind!=='dpad'||p.stick!==false)&&contains(expanded(r),p));if(found.length>1)found.sort((a,b)=>Math.hypot(p.x-a.x-a.width/2,p.y-a.y-a.height/2)-Math.hypot(p.x-b.x-b.width/2,p.y-b.y-b.height/2));return found[0]||screens(s).find(r=>contains(r,p))||null;}
-export function inputsAt(r,p){if(!r)return[];if(r.kind==='dpad'){if(!contains(expanded(r),p))return[];const dx=p.x-r.x-r.width/2,dy=p.y-r.y-r.height/2;if(Math.hypot(dx,dy)<r.width*.1)return[];const sector=(Math.round(Math.atan2(dy,dx)/(Math.PI/4))+8)%8;return [['right'],['right','down'],['down'],['left','down'],['left'],['left','up'],['up'],['right','up']][sector];}return r.inputs||[];}
+export function hit(s,p){
+ if(p.ignored)return null;
+ if(p.stylusId)return screens(s).find(r=>r.id===p.stylusId&&r.touch&&contains(r,p))||null;
+ const controls=rects(s);
+ if(p.stick){
+  const r=controls[0];
+  if(p.stickOrigin)return {...r,x:p.stickOrigin.x-r.width/2,y:p.stickOrigin.y-r.height/2};
+  return contains(expanded(r),p)?r:null;
+ }
+ const found=controls.filter(r=>(r.kind!=='dpad'||p.stick!==false)&&contains(expanded(r),p));
+ if(found.length>1)found.sort((a,b)=>Math.hypot(p.x-a.x-a.width/2,p.y-a.y-a.height/2)-Math.hypot(p.x-b.x-b.width/2,p.y-b.y-b.height/2));
+ if(found.length)return found[0];
+ const visible=screens(s);
+ if(s.stickMode==='floating'){
+  const stylus=visible.find(r=>r.touch&&contains(r,p));
+  if(stylus)return stylus;
+ }
+ return visible.find(r=>contains(r,p))||null;
+}
+const DIRECTIONS=[['right'],['right','down'],['down'],['left','down'],['left'],['left','up'],['up'],['right','up']];
+export function inputsAt(r,p){
+ if(!r)return [];
+ if(r.kind!=='dpad')return r.inputs||[];
+ if(!p.stickOrigin&&!contains(expanded(r),p))return [];
+ const dx=p.x-r.x-r.width/2,dy=p.y-r.y-r.height/2;
+ if(Math.hypot(dx,dy)<r.width*.1)return [];
+ const sector=(Math.round(Math.atan2(dy,dx)/(Math.PI/4))+8)%8;
+ return DIRECTIONS[sector];
+}
 export function applyOpacity(s,value){s.controlsOpacity=value;s.dpad.opacity=value;for(const b of [...s.faces,...s.buttons])b.opacity=value;return s;}
 
 export function held(s,pointers){const result=new Set();for(const p of pointers){const r=hit(s,p);for(const x of inputsAt(r,p))result.add(x);}return result;}
@@ -61,6 +89,10 @@ export function validState(input){
  s.circleSize=num(x.version>=3?x.circleSize:s.faces.find(f=>f.id==='a').size,24,100);
  for(const [group,defaultValue]of [['menuSize',{width:88,height:36}],['shoulderSize',{width:170,height:44}]])for(const k of ['width','height'])s[group][k]=num(x.version>=3?x[group]?.[k]:defaultValue[k],20,k==='width'?240:100);
  if(x.version>=3){if(typeof x.editor?.grid!=='boolean'||typeof x.editor?.snap!=='boolean')throw Error('网格设置无效');s.editor={grid:x.editor.grid,snap:x.editor.snap,gridSize:num(x.editor.gridSize,4,32)};}
+ if(x.stickMode!==undefined){
+  if(!['fixed','floating'].includes(x.stickMode))throw Error('方向控制模式无效');
+  s.stickMode=x.stickMode;
+ }
  applySizes(s);normalizeGeometry(s);applyOpacity(s,num(x.controlsOpacity??x.faces?.find(f=>f.id==='a')?.opacity??85,0,100));
  return s;
 }

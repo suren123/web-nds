@@ -39,7 +39,7 @@ window.Worker = class extends BrowserWorker {
     }
     postMessage(event, ...rest) {
         if (this.isNDSCore && ['load', 'resume', 'pause', 'input', 'save'].includes(event.type)) {
-            testCoreMessages.push({type: event.type, mask: event.mask, persist: event.persist});
+            testCoreMessages.push({type: event.type, mask: event.mask, touch: event.touch, persist: event.persist});
         }
         return super.postMessage(event, ...rest);
     }
@@ -216,11 +216,15 @@ async def check_rotation_gate(page, button, *, leave_waiting=False):
         await expect(page.locator("#rotateDialog")).to_be_hidden()
 
 
-async def edit_layout(page, initial, updated=None, drag_face=None):
+async def edit_layout(page, initial, updated=None, drag_face=None, stick_mode="fixed", new_stick_mode=None):
     await page.locator("#open").click()
     await expect(page.locator("#panel")).to_be_visible()
     slider = page.locator("#allOpacity")
     await expect(slider).to_have_value(str(initial))
+    mode = page.get_by_label("方向控制")
+    await expect(mode).to_have_value(stick_mode)
+    if new_stick_mode:
+        await mode.select_option(new_stick_mode)
     if updated is not None:
         await slider.evaluate(
             "(slider, value) => {slider.value = value; slider.dispatchEvent(new Event('input', {bubbles:true}));}",
@@ -283,6 +287,50 @@ async def pause_and_exit(page):
     await expect(page.locator("#gameDialog")).to_be_visible()
     await page.locator("#pauseLibrary").click()
     await show_library(page)
+
+
+async def check_floating_stick(page):
+    session = await page.context.new_cdp_session(page)
+    bounds = await page.locator("#board").bounding_box()
+
+    def point(x, y, finger=1):
+        return {"id": finger, "x": bounds["x"] + x * bounds["width"] / 874,
+                "y": bounds["y"] + y * bounds["height"] / 402}
+
+    async def touch(kind, *points):
+        await session.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+
+    async def expect_input(mask, stylus=False):
+        await page.wait_for_function(
+            """([mask, stylus]) => {
+                const input = testCoreMessages.findLast(x => x.type === 'input');
+                return input?.mask === mask && Boolean(input.touch) === stylus;
+            }""", arg=[mask, stylus],
+        )
+
+    # The thumb starts away from the fixed stick, over the view-only upper screen.
+    await touch("touchStart", point(320, 255))
+    await touch("touchMove", point(327, 255))
+    await expect_input(0)
+    await touch("touchMove", point(285, 255))
+    await expect_input(1 << 1)
+    crossed = point(710, 255)  # X underneath the captured thumb.
+    await touch("touchMove", crossed)
+    await expect_input(1)
+    await touch("touchStart", crossed, point(750, 25, finger=2))
+    await expect_input(1 | (1 << 11))
+    await touch("touchCancel")
+    await expect_input(0)
+
+    await touch("touchStart", point(120, 30))  # L is inside the left half.
+    await expect_input(1 << 10)
+    await touch("touchEnd")
+    await touch("touchStart", point(110, 78))  # DS touch screen is inside it too.
+    await expect_input(0, stylus=True)
+    await touch("touchMove", point(330, 78))
+    await expect_input(0)
+    await touch("touchEnd")
+    await session.detach()
 
 
 async def check_rotate_while_playing(page, layout):
@@ -431,6 +479,14 @@ async def run(root, server, current, initial, source, candidate, baseline, versi
                     arg=baseline, timeout=60000, polling=100,
                 )
             await show_library(page)
+            assert await page.locator("#appHeader").evaluate("""header => {
+                const safeArea = document.createElement('div');
+                safeArea.style.paddingTop = 'env(safe-area-inset-top, 0px)';
+                document.body.append(safeArea);
+                const matches = getComputedStyle(header).paddingTop === getComputedStyle(safeArea).paddingTop;
+                safeArea.remove();
+                return matches;
+            }""")
             await expect(game_card(page, id_one)).to_be_visible(timeout=20000)
             assert await read_record(page, "recent"), "legacy record should remain available to old clients"
             await wait_for_opacity(page, "layout:" + id_one, LEGACY_OPACITY)
@@ -439,7 +495,7 @@ async def run(root, server, current, initial, source, candidate, baseline, versi
             await game_card(page, id_one).click()
             await check_rotation_gate(page, "#open")
             await enter_landscape(page)
-            await edit_layout(page, LEGACY_OPACITY, 42)
+            await edit_layout(page, LEGACY_OPACITY, 42, new_stick_mode="floating")
             await back_to_library(page)
             await import_game(page, two)
             face = next(face for face in legacy["faces"] if face["id"] == "a")
@@ -448,7 +504,7 @@ async def run(root, server, current, initial, source, candidate, baseline, versi
             assert next(button for button in profile["faces"] if button["id"] == "a")["x"] != face["x"]
             await back_to_library(page)
             await import_game(page, duplicate)
-            await edit_layout(page, 42)
+            await edit_layout(page, 42, stick_mode="floating")
             await back_to_library(page)
             await expect(page.locator("#gameGrid button[data-game-id]")).to_have_count(2)
             print("PASS browser: same-name games, dedup and independent layouts", flush=True)
@@ -463,6 +519,8 @@ async def run(root, server, current, initial, source, candidate, baseline, versi
             await check_rotation_gate(page, "#playGame", leave_waiting=True)
             await enter_landscape(page)
             await wait_running(page)
+            await check_floating_stick(page)
+            print("PASS browser: floating stick dead zone, cross-screen capture, multitouch and stylus priority", flush=True)
             await check_rotate_while_playing(page, legacy)
             await pause_and_exit(page)
             await expect(page.locator("#recentROM")).to_be_visible()
@@ -515,7 +573,7 @@ async def run(root, server, current, initial, source, candidate, baseline, versi
             print(json.dumps({
                 "legacy_migration": True, "actual_previous_release": bool(initial),
                 "empty_library": True, "multi_rom_dedup": True, "per_game_layout": True, "offline_relaunch": True,
-                "portrait_gate": True, "rotation_releases_input_and_resumes": True,
+                "portrait_gate": True, "rotation_releases_input_and_resumes": True, "floating_stick": True,
                 "save_import_export": True, "rom_removal_preserves_data": True,
                 "backup_compatibility": True, "controlled_dual_client_update": True,
                 "page_errors": errors,

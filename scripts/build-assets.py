@@ -6,7 +6,7 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / 'dist'
-VERSION = '0.0.1-pwa14'
+VERSION = '0.0.1-pwa15'
 entries = []
 for path in sorted(DIST.rglob('*')):
     rel = path.relative_to(DIST).as_posix()

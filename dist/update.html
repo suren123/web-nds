@@ -8,7 +8,7 @@
  <meta name="apple-mobile-web-app-title" content="Web NDS">
  <title>Web NDS</title>
  <meta name="description" content="离线 NDS 游戏库和可调触控模拟器。">
- <link rel="stylesheet" href="style.css?v=0.0.1-pwa14">
+ <link rel="stylesheet" href="style.css?v=0.0.1-pwa15">
  <link rel="manifest" href="manifest.webmanifest">
  <link rel="apple-touch-icon" href="icon-192.png">
 </head>
@@ -126,7 +126,7 @@
    </details>
    <details class="data-details">
     <summary>关于 Web NDS</summary>
-    <p>Web NDS 0.0.1 · pwa14</p>
+    <p>Web NDS 0.0.1 · pwa15</p>
     <p><a href="core/NOTICE.html" target="_blank" rel="noopener">内核来源与开源许可</a></p>
    </details>
   </section>
@@ -146,6 +146,11 @@
    <button id="close" class="primary compact" type="button">完成</button>
   </div>
   <div class="panel-body">
+   <label class="select-label" for="stickMode">方向控制</label>
+   <select id="stickMode">
+    <option value="fixed">固定摇杆</option>
+    <option value="floating">浮动摇杆</option>
+   </select>
    <label class="select-label sr-only" for="selected">当前按键</label>
    <select id="selected"></select>
    <div id="controls"></div>
@@ -224,6 +229,6 @@
   </div>
  </dialog>
  <div id="toast" role="status"></div>
- <script type="module" src="app.mjs?v=0.0.1-pwa14"></script>
+ <script type="module" src="app.mjs?v=0.0.1-pwa15"></script>
 </body>
 </html>
