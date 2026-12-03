@@ -24,7 +24,7 @@ jobs:
       - name: Check out the approved beta build
         uses: actions/checkout@v4
         with:
-          ref: 1ec85edd78ecb6f7ac44dd600be1bd8766bf71e1 # webnds-library-redesign
+          ref: aee47c9cb375c84a497e12c3ce1f305ff661debd # webnds-library-redesign
           path: beta-source
           persist-credentials: false
       - name: Stage the separate beta app
