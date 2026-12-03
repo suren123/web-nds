@@ -10,16 +10,23 @@ html,body,body *{-webkit-user-select:none;user-select:none;-webkit-touch-callout
 
 /* Portrait standalone/fullscreen: reserve physical cutout space outside the canvas. */
 @media(orientation:portrait){
- body{--game-safe-top:env(safe-area-inset-top,0px);--game-safe-bottom:env(safe-area-inset-bottom,0px);--game-safe-left:env(safe-area-inset-left,0px);--game-safe-right:env(safe-area-inset-right,0px)}
- body.iphone.standalone{--game-safe-top:max(62px,env(safe-area-inset-top,0px))}
+ /* iOS can draw the Home Screen status bar blur below the reported inset. */
+ body.iphone.standalone{--game-safe-top:calc(env(safe-area-inset-top,0px) + 16px)}
  body.focus main{height:var(--app-height,100svh);padding:var(--game-safe-top) var(--game-safe-right) var(--game-safe-bottom) var(--game-safe-left);background:#091d26}
  body.focus .canvas-wrap{width:min(calc(100vw - var(--game-safe-left) - var(--game-safe-right)),calc((var(--app-height,100svh) - var(--game-safe-top) - var(--game-safe-bottom)) * 874 / 402));height:min(calc(var(--app-height,100svh) - var(--game-safe-top) - var(--game-safe-bottom)),calc((100vw - var(--game-safe-left) - var(--game-safe-right)) * 402 / 874))}
  
  body.focus #exitFocus{right:8px;bottom:8px}
  body .panel-head{padding-top:max(20px,var(--game-safe-top))}
+ body.iphone.standalone #panel .panel-head{padding-top:max(20px,calc(var(--game-safe-top) + 8px))}
  body dialog .panel-head{padding-top:20px}
- body dialog{max-height:calc(var(--app-height,100svh) - var(--game-safe-top) - var(--game-safe-bottom) - 16px)}
- body .game-body{max-height:calc(var(--app-height,100svh) - var(--game-safe-top) - var(--game-safe-bottom) - 106px)}
+ /* Center the dialog between the system insets, including when they are asymmetric. */
+ #gameDialog{
+  top:calc(var(--game-safe-top) + 8px);
+  bottom:calc(var(--game-safe-bottom) + 8px);
+  max-height:calc(var(--app-height,100svh) - var(--game-safe-top) - var(--game-safe-bottom) - 16px);
+ }
+ #gameDialog[open]{display:flex;flex-direction:column}
+ #gameDialog .game-body{min-height:0;max-height:none}
 }
 /* Landscape tuning uses two separate columns; the panel never covers the preview. */
 @media(orientation:landscape){
@@ -43,9 +50,6 @@ html,body,body *{-webkit-user-select:none;user-select:none;-webkit-touch-callout
  body:not(.focus) #portraitHint{display:block;margin:0 0 12px;color:#9ab8c0;font-size:14px;line-height:1.6}
  body.focus #portraitHint{display:none}
  body:not(.focus) .brand .tag{font-size:13px;display:inline-block}
-}
-@supports(-webkit-touch-callout:none){
- @media(orientation:portrait) and (max-width:700px){body.standalone{--game-safe-top:max(62px,env(safe-area-inset-top,0px))}}
 }
 
 .global-opacity{margin:0 0 22px;padding:14px;border:1px solid #41606b;border-radius:12px;background:#173844}.global-opacity p{font-size:13px;color:#9ab8c0;margin:8px 0 0;line-height:1.5}.global-opacity output{color:#c4ec72;font-variant-numeric:tabular-nums}

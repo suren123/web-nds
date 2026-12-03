@@ -1,10 +1,10 @@
-import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa9';
-import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa9';
-import {installViewport} from './viewport.mjs?v=0.0.1-pwa9';
-import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa9';
-import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa9';
-import {dbGet,dbPut,dbPutMany,dbDelete,romIdentity,legacyRomIdentity} from './storage.mjs?v=0.0.1-pwa9';
-import {W,H,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,held,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa9';
+import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa10';
+import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa10';
+import {installViewport} from './viewport.mjs?v=0.0.1-pwa10';
+import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa10';
+import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa10';
+import {dbGet,dbPut,dbPutMany,dbDelete,romIdentity,legacyRomIdentity} from './storage.mjs?v=0.0.1-pwa10';
+import {W,H,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,held,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa10';
 const $=s=>document.querySelector(s),board=$('#board'),STORAGE='court-touch-layout-v1',controlLayers=new Map();
 let ctx=board.getContext('2d');
 // Keep backing buffers independent of Safari's animated viewport. CSS scales the canvas.
@@ -175,7 +175,7 @@ window.addEventListener('pagehide',()=>{backgroundPaused=true;flushLayout();rele
 document.addEventListener('visibilitychange',()=>{if(document.hidden){backgroundPaused=true;flushLayout();release();engine.pause();}else if(engine.loaded){engine.sound();if(!$('#gameDialog').open)openGame();}});
 window.addEventListener('pageshow',()=>{if(engine.loaded&&!document.hidden&&!engine.muted)engine.sound();});
 board.addEventListener('pointerdown',()=>{if(engine.loaded&&!engine.muted&&!$('#gameDialog').open)engine.sound();if(engine.loaded&&!engine.running&&!editing&&!$('#gameDialog').open&&!document.body.classList.contains('panel')){backgroundPaused=false;resumeIfAllowed();}});
-const BUILD='0.0.1-pwa9';
+const BUILD='0.0.1-pwa10';
 let swRegistration,allowUpdateReload=false;
 function askWorker(worker,message){return new Promise((resolve,reject)=>{if(!worker){reject(Error('离线服务尚未准备好'));return;}const channel=new MessageChannel(),timer=setTimeout(()=>{channel.port1.close();reject(Error('离线服务响应超时'));},30000);channel.port1.onmessage=({data})=>{clearTimeout(timer);channel.port1.close();resolve(data);};worker.postMessage(message,[channel.port2]);});}
 async function registration(){if(!('serviceWorker' in navigator))throw Error('此浏览器不支持离线缓存');return swRegistration||=await navigator.serviceWorker.register('sw.js',{updateViaCache:'none'});}
