@@ -1,11 +1,11 @@
-import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa13';
-import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa13';
-import {installViewport} from './viewport.mjs?v=0.0.1-pwa13';
-import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa13';
-import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa13';
-import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa13';
-import {migrateLibrary,listGames,importGame,getGameFile,removeGameROM,markPlayed,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave} from './library.mjs?v=0.0.1-pwa13';
-import {W,H,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,held,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa13';
+import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa14';
+import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa14';
+import {installViewport} from './viewport.mjs?v=0.0.1-pwa14';
+import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa14';
+import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa14';
+import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa14';
+import {migrateLibrary,listGames,importGame,getGameFile,removeGameROM,markPlayed,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave} from './library.mjs?v=0.0.1-pwa14';
+import {W,H,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,held,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa14';
 const $=s=>document.querySelector(s),board=$('#board'),STORAGE='court-touch-layout-v1',controlLayers=new Map();
 let ctx=board.getContext('2d');
 // Keep backing buffers independent of Safari's animated viewport. CSS scales the canvas.
@@ -759,7 +759,7 @@ document.addEventListener('visibilitychange',()=>{
   }
  }else handleOrientation();
 });
-const BUILD='0.0.1-pwa13';
+const BUILD='0.0.1-pwa14';
 let swRegistration,allowUpdateReload=false;
 function askWorker(worker,message){return new Promise((resolve,reject)=>{if(!worker){reject(Error('离线服务尚未准备好'));return;}const channel=new MessageChannel(),timer=setTimeout(()=>{channel.port1.close();reject(Error('离线服务响应超时'));},30000);channel.port1.onmessage=({data})=>{clearTimeout(timer);channel.port1.close();resolve(data);};worker.postMessage(message,[channel.port2]);});}
 async function registration(){if(!('serviceWorker' in navigator))throw Error('此浏览器不支持离线缓存');return swRegistration||=await navigator.serviceWorker.register('sw.js',{updateViaCache:'none'});}

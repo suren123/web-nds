@@ -6,9 +6,9 @@ const pendingSaves=new Map(),FRAME_MS=1000/60;
 let videoVersion=0,sentVideoVersion=0,frameId=0,videoFlight=null;
 // Audio is independent from video/rAF, with one in-flight packet and <= 46ms queued.
 let audioId=0,audioFlight=null,audioPending=new Int16Array();
-var Module={locateFile:p=>'core/'+p+'?v=0.0.1-pwa13',print:()=>{},printErr:()=>{},onAbort:()=>postMessage({type:'error',message:'模拟器内核停止，请重新载入游戏'})};
+var Module={locateFile:p=>'core/'+p+'?v=0.0.1-pwa14',print:()=>{},printErr:()=>{},onAbort:()=>postMessage({type:'error',message:'模拟器内核停止，请重新载入游戏'})};
 function wasmReady(){ready=true;postMessage({type:'ready'});}
-importScripts('core/nds.js?v=0.0.1-pwa13');
+importScripts('core/nds.js?v=0.0.1-pwa14');
 function changed(){if(Module._savUpdateChangeFlag())saveGeneration++;}
 function retrySave(){clearTimeout(retryTimer);if(saveGeneration>persistedGeneration)retryTimer=setTimeout(()=>sendSave(),1000);}
 function sendSave(id,persist=true){
