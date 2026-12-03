@@ -39,7 +39,8 @@ window.Worker = class extends BrowserWorker {
     }
     postMessage(event, ...rest) {
         if (this.isNDSCore && ['load', 'resume', 'pause', 'input', 'save'].includes(event.type)) {
-            testCoreMessages.push({type: event.type, id: event.id, mask: event.mask, touch: event.touch, persist: event.persist});
+            testCoreMessages.push({type: event.type, id: event.id, mask: event.mask, touch: event.touch,
+                persist: event.persist, hasSnapshot: Boolean(event.state?.length)});
         }
         return super.postMessage(event, ...rest);
     }
@@ -315,8 +316,10 @@ async def check_background_save(page, game_id):
         window.dispatchEvent(new Event('pagehide'));
     }""")
     await page.wait_for_function("""async key => {
-        const result = await (await import('./storage.mjs')).dbGet(key);
-        return Boolean(result?.updatedAt && result.updatedAt !== 'pending');
+        const {dbGet} = await import('./storage.mjs');
+        const result = await dbGet(key);
+        const snapshot = await dbGet('snapshot:' + key.slice('save-meta:'.length));
+        return Boolean(result?.updatedAt && result.updatedAt !== 'pending' && snapshot?.bytes?.length > 32);
     }""", arg=save_meta)
     pauses = await page.evaluate("index => testCoreMessages.slice(index).filter(x => x.type === 'pause')", mark)
     assert len(pauses) == 1 and pauses[0]["persist"] and pauses[0]["id"]
@@ -573,6 +576,16 @@ async def run(root, server, current, initial, source, candidate, baseline, versi
             await expect(page.locator("#recentROM")).to_be_visible()
             await expect(page.locator("#recentCard").get_by_text("可离线", exact=True)).to_have_count(0)
             assert await read_record(page, "save:" + id_one), "legacy save should be copied"
+            await page.reload()
+            await page.locator("#recentROM").click()
+            await wait_running(page)
+            loads = await page.evaluate("testCoreMessages.filter(x => x.type === 'load')")
+            assert len(loads) == 1 and loads[0]["hasSnapshot"], loads
+            await page.locator("#exitFocus").click()
+            await page.locator("#saveSnapshot").click()
+            await expect(page.locator("#gameStatus")).to_have_text("快照已保存")
+            await page.locator("#pauseLibrary").click()
+            await show_library(page)
             await context.set_offline(False)
             print("PASS browser: offline launch, portrait gate and touch release on rotation", flush=True)
 
@@ -634,7 +647,8 @@ async def run(root, server, current, initial, source, candidate, baseline, versi
                 "legacy_migration": True, "actual_previous_release": bool(initial),
                 "empty_library": True, "multi_rom_dedup": True, "per_game_layout": True, "offline_relaunch": True,
                 "portrait_gate": True, "rotation_releases_input_and_resumes": True, "floating_stick": True,
-                "background_save_committed": True, "touch_feedback": True, "settings_preserved_on_update": True,
+                "background_save_committed": True, "snapshot_resumed_offline": True,
+                "touch_feedback": True, "settings_preserved_on_update": True,
                 "save_import_export": True, "rom_removal_preserves_data": True,
                 "backup_compatibility": True, "controlled_dual_client_update": True,
                 "page_errors": errors,

@@ -1,8 +1,10 @@
-import {dbEntries, dbGet, dbMutate, dbPut, legacyRomIdentity, romIdentity} from './storage.mjs?v=0.0.1-pwa17';
-import {validState} from './layout.mjs?v=0.0.1-pwa17';
+import {dbEntries, dbGet, dbMutate, dbPut, legacyRomIdentity, romIdentity} from './storage.mjs?v=0.0.1-pwa18';
+import {validState} from './layout.mjs?v=0.0.1-pwa18';
 
 export const GAME_ID = /^sha256-[a-f0-9]{64}-\d+$/;
 export const DEFAULT_LAYOUT_KEY = 'layout:default';
+const SNAPSHOT_FORMAT = 'desmume-wasm-dst12-v1';
+export const snapshotKey = id => 'snapshot:' + id;
 const MIGRATION_KEY = 'migration:library:v1';
 const gameKey = id => 'game:' + id;
 const romKey = id => 'rom:' + id;
@@ -155,6 +157,17 @@ export function getDefaultLayout() {
 
 export function putDefaultLayout(layout) {
  return dbPut(DEFAULT_LAYOUT_KEY, validState(layout));
+}
+
+export async function getGameSnapshot(id) {
+ const record = await dbGet(snapshotKey(id));
+ if (record?.format !== SNAPSHOT_FORMAT || !(record.bytes instanceof Uint8Array) ||
+     record.bytes.length < 32 || record.bytes.length > 32 * 1024 * 1024) return undefined;
+ return record.bytes;
+}
+
+export function putGameSnapshot(id, bytes) {
+ return dbPut(snapshotKey(id), {format: SNAPSHOT_FORMAT, bytes});
 }
 
 export async function getGameSave(id) {

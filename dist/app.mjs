@@ -1,11 +1,11 @@
-import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa17';
-import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa17';
-import {installViewport} from './viewport.mjs?v=0.0.1-pwa17';
-import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa17';
-import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa17';
-import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa17';
-import {migrateLibrary,listGames,importGame,getGameFile,removeGameROM,markPlayed,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave} from './library.mjs?v=0.0.1-pwa17';
-import {W,H,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa17';
+import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa18';
+import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa18';
+import {installViewport} from './viewport.mjs?v=0.0.1-pwa18';
+import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa18';
+import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa18';
+import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa18';
+import {migrateLibrary,listGames,importGame,getGameFile,removeGameROM,markPlayed,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave,getGameSnapshot,putGameSnapshot,snapshotKey} from './library.mjs?v=0.0.1-pwa18';
+import {W,H,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa18';
 const $=s=>document.querySelector(s),board=$('#board'),STORAGE='court-touch-layout-v1',controlLayers=new Map();
 let ctx=board.getContext('2d');
 // Keep backing buffers independent of Safari's animated viewport. CSS scales the canvas.
@@ -359,6 +359,7 @@ function refreshActions(){
  $('#playGame').disabled=busy||!hasROM;
  $('#forgetROM').disabled=busy||!hasROM;
  $('#resumeGame').disabled=busy||!engine.loaded;
+ $('#saveSnapshot').disabled=busy||!engine.loaded;
  $('#readSave').disabled=busy;
  $('#viewSaves').disabled=busy;
  $('#launchSave').disabled=busy||!hasROM||!currentSave;
@@ -443,10 +444,10 @@ async function initializeLibrary(){
  if(layoutNotice)toast(layoutNotice);
 }
 
-const SAVE_WARNING='存档未能确认，请先导出备份';
-async function persistCurrent({pause=false}={}){
+let backgroundSaveWarning='';
+async function persistCurrent({pause=false,captureState=false}={}){
  try{
-  if(engine.loaded)await (pause?engine.pause({persist:true}):engine.save());
+  if(engine.loaded)await (pause?engine.pause({persist:true,captureState}):engine.save({captureState}));
   else if(engine.faulted&&gameId){
    const bytes=await engine.readSave();
    if(bytes.length)await writeGameSave(gameId,gameFile?.name,bytes);
@@ -458,14 +459,18 @@ async function persistCurrent({pause=false}={}){
   throw error;
  }
 }
-function writeGameSave(id,name,bytes){
+function writeGameSave(id,name,bytes,discardSnapshot=false){
  return dbPutMany([
   ['save:'+id,bytes],
   ['save-meta:'+id,{name,updatedAt:new Date().toISOString()}]
- ]);
+ ],discardSnapshot?[snapshotKey(id)]:[]);
 }
 const engine=new NDSEngine({
- onSave:(bytes,context)=>context?.saveId?writeGameSave(context.saveId,context.gameName,bytes):undefined,
+ onSave:async(bytes,context,snapshot,batteryChanged)=>{
+  if(!context?.saveId)return;
+  if(bytes.length)await writeGameSave(context.saveId,context.gameName,bytes,batteryChanged);
+  if(snapshot?.length)await putGameSnapshot(context.saveId,snapshot);
+ },
  onStatus:message=>toast(message),
  onError:message=>{
   canRecoverSave=true;
@@ -502,7 +507,7 @@ function openPause(){
  release();
  if(engine.running)engine.pause();
  $('#gameTitle').textContent=gameName({name:gameFile?.name});
- $('#gameStatus').textContent=engine.faulted?'游戏已停止，请返回游戏库重新打开':canRecoverSave?SAVE_WARNING:'';
+ $('#gameStatus').textContent=engine.faulted?'游戏已停止，请返回游戏库重新打开':backgroundSaveWarning;
  $('#pauseExport').hidden=!canRecoverSave;
  if(!$('#gameDialog').open)$('#gameDialog').showModal();
  refreshActions();
@@ -519,12 +524,18 @@ $('#gameDialog').addEventListener('cancel',e=>{e.preventDefault();if(!busy)$('#r
 $('#pauseControls').onclick=()=>{
  if(!busy&&selectedGame?.id===gameId)return requestEditor(selectedGame,'game');
 };
+$('#saveSnapshot').onclick=()=>runBusy(async()=>{
+ if(!engine.loaded)return;
+ await persistCurrent({captureState:true});
+ backgroundSaveWarning='';
+ toast('快照已保存');
+});
 async function returnToLibrary(){
  return runBusy(async()=>{
   release();
   engine.pause();
   if(!await flushLayout())throw Error('请先保存布局');
-  await persistCurrent();
+  await persistCurrent({captureState:true});
   await engine.saveWrites;
   await refreshLibrary();
   closePause();
@@ -590,6 +601,7 @@ portraitQuery?.addEventListener?.('change',()=>{
 function requestPlay(game,restart=false){
  if(busy||!game?.hasROM)return;
  backgroundPaused=false;
+ backgroundSaveWarning='';
  engine.sound();
  if(isPortrait()){queueRotation({kind:'play',game,restart});return;}
  return beginPlay(game,restart);
@@ -606,13 +618,19 @@ async function beginPlay(game,restart){
    release();
    engine.pause();
    await persistCurrent();
-   const save=await getGameSave(game.id);
+   const [save,snapshot]=await Promise.all([getGameSave(game.id),restart?undefined:getGameSnapshot(game.id)]);
    if(isPortrait()){queueRotation({kind:'play',game,restart});return;}
    engine.stop();
    await engine.saveWrites;
    gameId=game.id;
    gameFile=file;
-   await engine.load(file,save,{saveId:gameId,gameName:game.name});
+   const context={saveId:gameId,gameName:game.name};
+   try{await engine.load(file,save,context,snapshot);}
+   catch(error){
+    if(error.code!=='SNAPSHOT_INVALID')throw error;
+    await engine.load(file,save,context);
+    toast(save?.length?'快照无法读取，已载入游戏内存档':'快照无法读取，已从游戏开头载入');
+   }
   }
   useLayout(profile,game.id);
   selectedGame=game;
@@ -801,7 +819,7 @@ $('#saveFile').onchange=e=>{
    gameId=null;
    gameFile=null;
   }
-  await writeGameSave(game.id,game.name,bytes);
+  await writeGameSave(game.id,game.name,bytes,true);
   if(view==='saves'&&selectedGame?.id===game.id)await refreshSaves(game,savesMode);
   toast('存档已导入');
  });
@@ -823,8 +841,10 @@ function pauseInBackground(){
  clearTouchPress();
  release();
  if(shouldSave){
-  void persistCurrent({pause:true}).catch(()=>{
-   if(!engine.faulted)$('#gameStatus').textContent=SAVE_WARNING;
+  backgroundSaveWarning='';
+  void persistCurrent({pause:true,captureState:true}).catch(()=>{
+   backgroundSaveWarning='最新快照未能保存';
+   if(!engine.faulted)$('#gameStatus').textContent=backgroundSaveWarning;
   });
  }else if(engine.running)engine.pause();
  void flushLayout();
@@ -846,7 +866,7 @@ document.addEventListener('visibilitychange',()=>{
  else returnFromBackground();
 });
 window.addEventListener('pageshow',e=>{if(e.persisted)returnFromBackground();});
-const BUILD='0.0.1-pwa17';
+const BUILD='0.0.1-pwa18';
 let swRegistration,allowUpdateReload=false;
 function askWorker(worker,message){return new Promise((resolve,reject)=>{if(!worker){reject(Error('离线服务尚未准备好'));return;}const channel=new MessageChannel(),timer=setTimeout(()=>{channel.port1.close();reject(Error('离线服务响应超时'));},30000);channel.port1.onmessage=({data})=>{clearTimeout(timer);channel.port1.close();resolve(data);};worker.postMessage(message,[channel.port2]);});}
 async function registration(){if(!('serviceWorker' in navigator))throw Error('此浏览器不支持离线缓存');return swRegistration||=await navigator.serviceWorker.register('sw.js',{updateViaCache:'none'});}
@@ -914,7 +934,8 @@ const dataManager=installDataManager({
    await engine.saveWrites;
    gameId=null;
    gameFile=null;
-   await dbPutMany(entries);
+   const replacedStates=entries.filter(([key])=>key.startsWith('save:')).map(([key])=>snapshotKey(key.slice(5)));
+   await dbPutMany(entries,replacedStates);
    defaultLayout=validState(layout);
    useLayout(defaultLayout,null);
   },{propagate:true});

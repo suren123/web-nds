@@ -8,7 +8,7 @@
  <meta name="apple-mobile-web-app-title" content="Web NDS">
  <title>Web NDS</title>
  <meta name="description" content="带游戏库和可调触控的 NDS 模拟器。">
- <link rel="stylesheet" href="style.css?v=0.0.1-pwa17">
+ <link rel="stylesheet" href="style.css?v=0.0.1-pwa18">
  <link rel="manifest" href="manifest.webmanifest">
  <link rel="apple-touch-icon" href="icon-192.png">
 </head>
@@ -127,7 +127,7 @@
    </details>
    <details class="data-details">
     <summary>关于 Web NDS</summary>
-    <p>Web NDS 0.0.1 · pwa17</p>
+    <p>Web NDS 0.0.1 · pwa18</p>
     <p><a href="core/NOTICE.html" target="_blank" rel="noopener">内核来源与开源许可</a></p>
    </details>
   </section>
@@ -215,6 +215,7 @@
    <p id="gameStatus" class="notice" role="status"></p>
    <button id="resumeGame" class="primary wide" type="button">继续游戏</button>
    <div class="action-stack">
+    <button id="saveSnapshot" class="action-row" type="button">保存快照</button>
     <button id="pauseControls" class="action-row" type="button">调整触控</button>
     <button id="pauseMute" class="action-row" type="button" aria-pressed="false">静音</button>
     <button id="pauseExport" class="action-row" type="button" hidden>导出存档</button>
@@ -230,6 +231,6 @@
   </div>
  </dialog>
  <div id="toast" role="status"></div>
- <script type="module" src="app.mjs?v=0.0.1-pwa17"></script>
+ <script type="module" src="app.mjs?v=0.0.1-pwa18"></script>
 </body>
 </html>

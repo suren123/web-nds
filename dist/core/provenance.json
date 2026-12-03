@@ -2,7 +2,11 @@
   "upstream": "https://github.com/NotImplementedLife/desmume-wasm/releases/tag/build-wasm",
   "source": "https://github.com/NotImplementedLife/desmume-wasm/tree/build-wasm",
   "sha256": {
-    "nds.js": "3f85dcdae6006ef1ce8cc5f76a4f9c2a5153d2efb7436d109f9b7938a1386e99",
-    "nds.wasm": "36974ce78d01e5360b1213d9b018f90181503c10d9b1d35a5e7d8424f93ab2bd"
+    "nds.js": "cfac77a8934e3ff91ffd3cc5e814378f1639dd37250b6bb9e9befeb3aea0a4fb",
+    "nds.wasm": "0bca86e957deedc53f0b8199c84380a879e6f0e3e504008f998c1d11d27ab422"
+  },
+  "build": {
+    "emscripten": "3.1.23",
+    "snapshotFormat": "desmume-wasm-dst12-v1"
   }
 }

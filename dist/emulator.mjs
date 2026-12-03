@@ -14,7 +14,7 @@ export class NDSEngine{
    const resume=audio.state==='running'?Promise.resolve():audio.resume();
    if(!this.node&&!this.audioSetup){
     this.audioSetup=(async()=>{
-     if(audio.audioWorklet){try{await audio.audioWorklet.addModule('audio-worklet.js?v=0.0.1-pwa17');this.node=new AudioWorkletNode(audio,'court-audio',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]});}catch{}}
+     if(audio.audioWorklet){try{await audio.audioWorklet.addModule('audio-worklet.js?v=0.0.1-pwa18');this.node=new AudioWorkletNode(audio,'court-audio',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]});}catch{}}
      if(!this.node){this.node=audio.createScriptProcessor(2048,0,2);this.node.onaudioprocess=e=>{const l=e.outputBuffer.getChannelData(0),r=e.outputBuffer.getChannelData(1);for(let i=0;i<l.length;i++){const a=this.queue[0];if(!a)break;l[i]=a[this.offset++]/32768;r[i]=a[this.offset++]/32768;if(this.offset>=a.length){this.offset=0;this.queue.shift();}}};}
      this.node.connect(audio.destination);
     })().finally(()=>{this.audioSetup=null;});
@@ -31,9 +31,9 @@ export class NDSEngine{
   try{for(let i=0;i<2;i++)this.contexts[i].putImageData(new ImageData(new Uint8ClampedArray(frame.pixels.buffer,i*196608,196608),256,192),0,0);this.framesReceived++;return true;}
   finally{this.worker?.postMessage({type:'frameAck',frameId:frame.frameId});}
  }
- async load(file,save,context={}){
+ async load(file,save,context={},state){
   this.stop();this.faulted=false;this.lastSave=save?.slice()||new Uint8Array();this.framesReceived=0;
-  const worker=this.worker=new Worker('nds-worker.js?v=0.0.1-pwa17');
+  const worker=this.worker=new Worker('nds-worker.js?v=0.0.1-pwa18');
   await new Promise((resolve,reject)=>{
    this.loadReject=reject;
    this.loadTimer=setTimeout(()=>{if(worker===this.worker)this.fail('内核加载超时，请联网后重试');},45000);
@@ -41,8 +41,13 @@ export class NDSEngine{
    worker.onmessageerror=()=>{if(worker===this.worker)this.fail('游戏数据传输失败，请重新载入保留的游戏');};
    worker.onmessage=({data:d})=>{
     if(worker!==this.worker)return;
-    if(d.type==='ready')worker.postMessage({type:'load',file,save});
+    if(d.type==='ready')worker.postMessage({type:'load',file,save,state});
     else if(d.type==='loaded'){clearTimeout(this.loadTimer);this.loadReject=null;this.loaded=true;resolve();}
+    else if(d.type==='snapshotError'){
+     this.loadReject=null;
+     this.stop();
+     reject(Object.assign(Error('无法恢复快照'),{code:'SNAPSHOT_INVALID'}));
+    }
     else if(d.type==='error')this.fail(d.message);
     else if(d.type==='frame'){
      if(this.running)this.pendingFrame=d;
@@ -54,16 +59,19 @@ export class NDSEngine{
      }
      worker.postMessage({type:'audioAck',audioId:d.audioId});
     }else if(d.type==='save'){
-     const snapshot=d.bytes.slice();this.lastSave=snapshot;
-     if(d.persist===false){this.pending.get(d.id)?.resolve(snapshot);this.pending.delete(d.id);return;}
+     const battery=d.bytes.slice();if(battery.length)this.lastSave=battery;
+     if(d.persist===false){this.pending.get(d.id)?.resolve(battery);this.pending.delete(d.id);return;}
      const task=async()=>{
       if(worker!==this.worker)throw Error('模拟器已关闭');
-      if(d.persist!==false&&snapshot.length)await this.onSave(snapshot,context);
-      if(worker===this.worker&&d.persist!==false)worker.postMessage({type:'saveAck',saveToken:d.saveToken,ok:true});
-      this.pending.get(d.id)?.resolve(snapshot);this.pending.delete(d.id);
+      if(battery.length||d.state?.length)await this.onSave(battery,context,d.state,d.batteryChanged);
+      if(worker===this.worker)worker.postMessage({type:'saveAck',saveToken:d.saveToken,ok:true});
+      const pending=this.pending.get(d.id);
+      if(d.stateFailed)pending?.reject(Error('未能生成游戏快照'));
+      else pending?.resolve(battery);
+      this.pending.delete(d.id);
      };
      this.saveWrites=this.saveWrites.then(task,task).catch(error=>{
-      if(worker===this.worker&&d.persist!==false)worker.postMessage({type:'saveAck',saveToken:d.saveToken,ok:false});
+      if(worker===this.worker)worker.postMessage({type:'saveAck',saveToken:d.saveToken,ok:false});
       this.pending.get(d.id)?.reject(error);this.pending.delete(d.id);
       if(worker===this.worker)this.onError?.('存档未能写入手机，请立即导出备份');
      });
@@ -79,18 +87,18 @@ export class NDSEngine{
  }
 
  resume(){if(!this.loaded||this.faulted)return false;this.clearAudio();this.running=true;this.worker.postMessage({type:'resume'});if(!this.muted)this.sound();return true;}
- pause({persist=false}={}){
+ pause({persist=false,captureState=false}={}){
   this.running=false;
   this.clearAudio();
   if(this.pendingFrame){this.worker?.postMessage({type:'frameAck',frameId:this.pendingFrame.frameId});this.pendingFrame=null;}
-  if(persist&&this.loaded)return this.requestSave(true,'pause');
+  if(persist&&this.loaded)return this.requestSave(true,'pause',captureState);
   this.worker?.postMessage({type:'pause'});
  }
- requestSave(persist,type='save'){
+ requestSave(persist,type='save',captureState=false){
   if(!this.loaded||!this.worker){if(!persist)return Promise.resolve(this.lastSave.slice());return this.faulted?Promise.reject(Error('内核已停止，请先导出最近取得的存档备份')):Promise.resolve(new Uint8Array());}
-  const id=++this.seq;return new Promise((resolve,reject)=>{const t=setTimeout(()=>{this.pending.delete(id);reject(Error('读取存档超时'));},5000);this.pending.set(id,{resolve:v=>{clearTimeout(t);resolve(v);},reject:e=>{clearTimeout(t);reject(e);}});this.worker.postMessage({type,id,persist});});
+  const id=++this.seq;return new Promise((resolve,reject)=>{const t=setTimeout(()=>{this.pending.delete(id);reject(Error(captureState?'保存快照超时':'读取存档超时'));},5000);this.pending.set(id,{resolve:v=>{clearTimeout(t);resolve(v);},reject:e=>{clearTimeout(t);reject(e);}});this.worker.postMessage({type,id,persist,captureState});});
  }
- save(){return this.requestSave(true);}
+ save({captureState=false}={}){return this.requestSave(true,'save',captureState);}
  readSave(){return this.requestSave(false);}
  stop(){this.running=false;this.loaded=false;this.pendingFrame=null;this.clearAudio();clearTimeout(this.loadTimer);this.loadReject?.(Error('模拟器已关闭'));this.loadReject=null;this.worker?.terminate();this.worker=null;for(const p of this.pending.values())p.reject(Error('模拟器已关闭'));this.pending.clear();}
 }

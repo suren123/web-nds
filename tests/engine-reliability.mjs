@@ -2,25 +2,26 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
 import {NDSEngine} from '../dist/emulator.mjs';
-let writes=0,failWrites=true,errors=[],receivedContext,blits=0;
+let writes=0,failWrites=true,errors=[],receivedContext,receivedState,blits=0;
 globalThis.document={createElement:()=>({getContext:()=>({putImageData(){blits++;}})})};
 globalThis.ImageData=class{constructor(data,width,height){this.data=data;this.width=width;this.height=height;}};
 globalThis.Worker=class{
  constructor(){this.messages=[];queueMicrotask(()=>this.onmessage({data:{type:'ready'}}));}
- postMessage(d){this.messages.push(d);if(d.type==='load')queueMicrotask(()=>this.onmessage({data:{type:'loaded'}}));if(d.type==='save'||d.type==='pause'&&d.id!==undefined)queueMicrotask(()=>this.onmessage({data:{type:'save',id:d.id,persist:d.persist,saveToken:d.id,bytes:new Uint8Array([9,8])}}));}
+ postMessage(d){this.messages.push(d);if(d.type==='load')queueMicrotask(()=>this.onmessage({data:{type:'loaded'}}));if(d.type==='save'||d.type==='pause'&&d.id!==undefined)queueMicrotask(()=>this.onmessage({data:{type:'save',id:d.id,persist:d.persist,saveToken:d.id,bytes:new Uint8Array([9,8]),state:d.captureState?new Uint8Array([7,6]):null}}));}
  terminate(){this.terminated=true;}
 };
-const engine=new NDSEngine({onSave:async(bytes,context)=>{writes++;receivedContext=context;if(failWrites)throw Error('QuotaExceededError');},onError:m=>errors.push(m)});
+const engine=new NDSEngine({onSave:async(bytes,context,state)=>{writes++;receivedContext=context;receivedState=state;if(failWrites)throw Error('QuotaExceededError');},onError:m=>errors.push(m)});
 await engine.load({},null,{saveId:'gameA'});const firstWorker=engine.worker;
 await assert.rejects(engine.save(),/QuotaExceededError/);assert.equal(writes,1);assert.equal(receivedContext.saveId,'gameA');assert.equal(firstWorker.messages.at(-1).ok,false);
 assert.deepEqual(await engine.readSave(),new Uint8Array([9,8]));assert.equal(writes,1);
 failWrites=false;assert.deepEqual(await engine.save(),new Uint8Array([9,8]));assert.equal(firstWorker.messages.at(-1).ok,true);
 engine.running=true;firstWorker.onmessage({data:{type:'frame',frameId:3,pixels:new Uint8Array(256*384*4)}});assert.equal(blits,0);assert.equal(engine.presentFrame(),true);assert.equal(blits,2);assert.equal(engine.framesReceived,1);assert.equal(firstWorker.messages.at(-1).type,'frameAck');assert.equal(engine.presentFrame(),false);
-const checkpoint=engine.pause({persist:true});
+const checkpoint=engine.pause({persist:true,captureState:true});
 assert.equal(engine.running,false);
 assert.equal(firstWorker.messages.at(-1).type,'pause');
 assert.equal(writes,2);
 assert.deepEqual(await checkpoint,new Uint8Array([9,8]));
+assert.deepEqual(receivedState,new Uint8Array([7,6]));
 assert.equal(writes,3);
 firstWorker.onerror();assert.equal(engine.loaded,false);assert.equal(engine.running,false);assert.equal(engine.faulted,true);assert.equal(engine.resume(),false);assert.ok(firstWorker.terminated);assert.deepEqual(await engine.readSave(),new Uint8Array([9,8]));await assert.rejects(engine.save(),/内核已停止/);
 await engine.load({},null,{saveId:'gameB'});firstWorker.onmessage({data:{type:'save',bytes:new Uint8Array([1]),persist:true}});assert.equal(writes,3);firstWorker.onerror();firstWorker.onmessageerror();assert.equal(engine.faulted,false,'late errors from terminated worker must not stop new game');engine.stop();
