@@ -47,6 +47,17 @@ html,body,body *{-webkit-user-select:none;user-select:none;-webkit-touch-callout
  /* The header must start BELOW the system status bar, even outside game focus mode. */
  body:not(.focus){padding-top:var(--game-safe-top);padding-bottom:var(--game-safe-bottom)}
  body:not(.focus) header{height:auto;padding:12px max(12px,var(--game-safe-right)) 12px max(12px,var(--game-safe-left));align-items:flex-start;flex-direction:column}
+ /* WebKit can extend a solid sticky header into the system status bar. The
+    header background starts at the viewport edge, above its safe-area padding. */
+ body.iphone.standalone:not(.focus){padding-top:0}
+ body.iphone.standalone:not(.focus) header{
+  position:sticky;
+  top:0;
+  z-index:5;
+  padding-top:calc(var(--game-safe-top) + 12px);
+  background-color:#102a35;
+ }
+ body.iphone.standalone #gameDialog::backdrop{backdrop-filter:none}
  body:not(.focus) #portraitHint{display:block;margin:0 0 12px;color:#9ab8c0;font-size:14px;line-height:1.6}
  body.focus #portraitHint{display:none}
  body:not(.focus) .brand .tag{font-size:13px;display:inline-block}
