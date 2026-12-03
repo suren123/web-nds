@@ -39,7 +39,7 @@ window.Worker = class extends BrowserWorker {
     }
     postMessage(event, ...rest) {
         if (this.isNDSCore && ['load', 'resume', 'pause', 'input', 'save'].includes(event.type)) {
-            testCoreMessages.push({type: event.type, mask: event.mask, touch: event.touch, persist: event.persist});
+            testCoreMessages.push({type: event.type, id: event.id, mask: event.mask, touch: event.touch, persist: event.persist});
         }
         return super.postMessage(event, ...rest);
     }
@@ -225,6 +225,7 @@ async def edit_layout(page, initial, updated=None, drag_face=None, stick_mode="f
     await expect(mode).to_have_value(stick_mode)
     if new_stick_mode:
         await mode.select_option(new_stick_mode)
+        await check_press_feedback(page, page.locator("#close"))
     if updated is not None:
         await slider.evaluate(
             "(slider, value) => {slider.value = value; slider.dispatchEvent(new Event('input', {bubbles:true}));}",
@@ -287,6 +288,47 @@ async def pause_and_exit(page):
     await expect(page.locator("#gameDialog")).to_be_visible()
     await page.locator("#pauseLibrary").click()
     await show_library(page)
+
+
+async def check_press_feedback(page, control):
+    session = await page.context.new_cdp_session(page)
+    await control.scroll_into_view_if_needed()
+    bounds = await control.bounding_box()
+    rest = await control.evaluate("element => getComputedStyle(element).boxShadow")
+    await session.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [
+        {"x": bounds["x"] + bounds["width"] / 2, "y": bounds["y"] + bounds["height"] / 2},
+    ]})
+    await expect(control).to_have_class(re.compile(r"\btouch-pressed\b"))
+    assert await control.evaluate("element => getComputedStyle(element).boxShadow") != rest
+    await session.send("Input.dispatchTouchEvent", {"type": "touchCancel", "touchPoints": []})
+    await expect(control).not_to_have_class(re.compile(r"\btouch-pressed\b"))
+    await session.detach()
+
+
+async def check_background_save(page, game_id):
+    save_meta = "save-meta:" + game_id
+    await page.evaluate("""async key => (await import('./storage.mjs')).dbPut(key, {updatedAt:'pending'})""", save_meta)
+    mark = await page.evaluate("testCoreMessages.length")
+    await page.evaluate("""() => {
+        Object.defineProperty(document, 'hidden', {configurable:true, value:true});
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new Event('pagehide'));
+    }""")
+    await page.wait_for_function("""async key => {
+        const result = await (await import('./storage.mjs')).dbGet(key);
+        return Boolean(result?.updatedAt && result.updatedAt !== 'pending');
+    }""", arg=save_meta)
+    pauses = await page.evaluate("index => testCoreMessages.slice(index).filter(x => x.type === 'pause')", mark)
+    assert len(pauses) == 1 and pauses[0]["persist"] and pauses[0]["id"]
+    resumes = await page.evaluate("testCoreMessages.filter(x => x.type === 'resume').length")
+    await page.evaluate("""() => {
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+    }""")
+    await expect(page.locator("#gameDialog")).to_be_visible()
+    await check_press_feedback(page, page.locator("#resumeGame"))
+    await page.locator("#resumeGame").click()
+    await wait_running(page, resumes)
 
 
 async def check_floating_stick(page):
@@ -469,10 +511,12 @@ async def run(root, server, current, initial, source, candidate, baseline, versi
             legacy = await seed_legacy(page, base, one)
             await page.goto(base)
             if initial:
-                await page.wait_for_function("document.querySelector('#offlineStatus').textContent.includes('校验通过')", timeout=45000)
-                assert "pwa12" in await page.locator("script[type=module]").get_attribute("src")
+                await page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=45000)
+                prior_version = json.loads((initial / "assets-manifest.json").read_bytes())["version"]
+                assert prior_version in await page.locator("script[type=module]").get_attribute("src")
                 current[0] = source
-                await page.locator("#gameOpen").click()
+                settings_button = "#gameOpen" if await page.locator("#gameOpen").count() else "#openSettings"
+                await page.locator(settings_button).click()
                 await page.locator("#updateApp").click()
                 await page.wait_for_function(
                     "next => document.querySelector('script[type=module]').src.endsWith(next)",
@@ -488,6 +532,7 @@ async def run(root, server, current, initial, source, candidate, baseline, versi
                 return matches;
             }""")
             await expect(game_card(page, id_one)).to_be_visible(timeout=20000)
+            await check_press_feedback(page, game_card(page, id_one))
             assert await read_record(page, "recent"), "legacy record should remain available to old clients"
             await wait_for_opacity(page, "layout:" + id_one, LEGACY_OPACITY)
             print("PASS browser: reads legacy game and its controls after startup", flush=True)
@@ -522,6 +567,7 @@ async def run(root, server, current, initial, source, candidate, baseline, versi
             await wait_running(page)
             await check_floating_stick(page)
             print("PASS browser: floating stick dead zone, cross-screen capture, multitouch and stylus priority", flush=True)
+            await check_background_save(page, id_one)
             await check_rotate_while_playing(page, legacy)
             await pause_and_exit(page)
             await expect(page.locator("#recentROM")).to_be_visible()
@@ -534,6 +580,8 @@ async def run(root, server, current, initial, source, candidate, baseline, versi
             print("PASS browser: selected-game save management, removal and backup compatibility", flush=True)
             await back_to_library(page)
             await page.locator("#openSettings").click()
+            await check_press_feedback(page, page.locator(".switch-row").first)
+            await page.locator("#showFPS").check()
             await expect(page.locator("#offlineStatus")).to_be_empty()
             await page.get_by_role("button", name="检查应用文件").click()
             await expect(page.locator("#offlineStatus")).to_have_text("应用文件校验通过")
@@ -565,6 +613,11 @@ async def run(root, server, current, initial, source, candidate, baseline, versi
             await second.locator("#updateApp").click()
             await second.wait_for_function(version_check, arg=version, timeout=60000, polling=100)
             await expect(second.locator("#gameGrid button[data-game-id]")).to_have_count(2)
+            await wait_for_opacity(second, "layout:default", 79)
+            await wait_for_opacity(second, "layout:" + id_one, 42)
+            await wait_for_opacity(second, "layout:" + id_two, 53)
+            await second.locator("#openSettings").click()
+            await expect(second.locator("#showFPS")).to_be_checked()
 
             clean_context = await browser.new_context(viewport=PORTRAIT, user_agent=IPHONE_UA, is_mobile=True)
             try:
@@ -581,6 +634,7 @@ async def run(root, server, current, initial, source, candidate, baseline, versi
                 "legacy_migration": True, "actual_previous_release": bool(initial),
                 "empty_library": True, "multi_rom_dedup": True, "per_game_layout": True, "offline_relaunch": True,
                 "portrait_gate": True, "rotation_releases_input_and_resumes": True, "floating_stick": True,
+                "background_save_committed": True, "touch_feedback": True, "settings_preserved_on_update": True,
                 "save_import_export": True, "rom_removal_preserves_data": True,
                 "backup_compatibility": True, "controlled_dual_client_update": True,
                 "page_errors": errors,

@@ -1,11 +1,11 @@
-import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa16';
-import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa16';
-import {installViewport} from './viewport.mjs?v=0.0.1-pwa16';
-import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa16';
-import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa16';
-import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa16';
-import {migrateLibrary,listGames,importGame,getGameFile,removeGameROM,markPlayed,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave} from './library.mjs?v=0.0.1-pwa16';
-import {W,H,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,held,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa16';
+import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa17';
+import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa17';
+import {installViewport} from './viewport.mjs?v=0.0.1-pwa17';
+import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa17';
+import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa17';
+import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa17';
+import {migrateLibrary,listGames,importGame,getGameFile,removeGameROM,markPlayed,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave} from './library.mjs?v=0.0.1-pwa17';
+import {W,H,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa17';
 const $=s=>document.querySelector(s),board=$('#board'),STORAGE='court-touch-layout-v1',controlLayers=new Map();
 let ctx=board.getContext('2d');
 // Keep backing buffers independent of Safari's animated viewport. CSS scales the canvas.
@@ -23,9 +23,16 @@ const viewport=installViewport({
 });
 if(/iPhone/i.test(navigator.userAgent||''))document.body.classList.add('iphone');
 let state=clone(DEFAULT),selected='dpad',pointers=new Map(),keys=new Set(),history=[],drag=null,saveTimer,toastTimer,active=new Set(),guides=[],multi=new Set(),multiMode=false;
+const pressedControls=new Set();
 let defaultLayout,layoutGameId=null,layoutRevision=0,writtenRevision=0,layoutWrites=Promise.resolve(true);
 let layoutRecovery=null,layoutNotice='';
-try{const saved=localStorage.getItem(STORAGE);if(saved){layoutRecovery=localStorage.getItem('court-layout-recovery');try{const raw=JSON.parse(saved);state=validState(raw);if(raw.version<3)placeAddedControls(state);if(raw.version===1)arrangeRows(state);if(raw.version===4&&JSON.stringify({...raw,stickMode:state.stickMode})!==JSON.stringify(state))layoutNotice='已修复布局边界并保留原始备份';}catch{layoutRecovery=saved;layoutNotice='保存的布局无法读取，已保留原始备份，可在本机数据中导出';}if(layoutNotice){localStorage.setItem('court-layout-recovery',saved);layoutRecovery=saved;}}}catch{}
+function readLegacyLayout(raw){
+ const layout=validState(raw);
+ if(raw.version<3)placeAddedControls(layout);
+ if(raw.version===1)arrangeRows(layout);
+ return layout;
+}
+try{const saved=localStorage.getItem(STORAGE);if(saved){layoutRecovery=localStorage.getItem('court-layout-recovery');try{const raw=JSON.parse(saved);state=readLegacyLayout(raw);if(raw.version===4&&JSON.stringify({...raw,stickMode:state.stickMode})!==JSON.stringify(state))layoutNotice='已修复布局边界并保留原始备份';}catch{layoutRecovery=saved;layoutNotice='保存的布局无法读取，已保留原始备份，可在本机数据中导出';}if(layoutNotice){localStorage.setItem('court-layout-recovery',saved);layoutRecovery=saved;}}}catch{}
 
 const names={dpad:'圆形摇杆',face:'ABXY',comboA:'自定义 1',comboB:'自定义 2',custom3:'自定义 3',custom4:'自定义 4',l:'L',r:'R',a:'A',b:'B',x:'X',y:'Y',menu:'MENU',select:'SELECT',start:'START',swap:'换屏键',main:'中央大屏',mini:'左上小屏',边界:'画布边界'};
 function toast(message){
@@ -61,6 +68,7 @@ function useLayout(layout,id){
  multiMode=false;
  release();
  $('#undo').disabled=true;
+ $('#resetLayout').textContent=id?'套用默认布局':'恢复出厂布局';
  refreshScreenButtons();
  syncControls();
 }
@@ -73,7 +81,7 @@ function refreshScreenButtons(){
 }
 
 function check(){const c=conflicts(state);$('#warning').hidden=!c.length;$('#warning').textContent=c.length?'触控区有重叠或越界：'+c.slice(0,4).map(([a,b])=>(names[a]||a)+' / '+(names[b]||b)).join('、')+'。画布外的部分不会响应；按键之间重叠时可调整间距。':'';return c;}
-function release(){engine?.setInput(new Set(),null);pointers.clear();keys.clear();active.clear();drag=null;guides=[];}
+function release(){engine?.setInput(new Set(),null);pointers.clear();keys.clear();active.clear();pressedControls.clear();drag=null;guides=[];}
 function updated(){normalizeGeometry(state);if(!objectFor(state,selected))selected='dpad';release();save();check();updateReadout();}
 function swap(){remember();release();state.hideBottom=false;state.swapped=!state.swapped;$('#hideBottom').textContent='隐藏下屏';save();toast(state.swapped?'下屏放大，触控区域已移到大屏':'上屏放大，触控区域已移到小屏');}
 $('#open').onclick=()=>requestEditor(selectedGame,'detail');
@@ -81,7 +89,7 @@ $('#defaultLayout').onclick=()=>requestEditor(null,'settings');
 $('#exitFocus').onclick=openPause;
 $('#close').onclick=()=>finishEditor();
 $('#resetLayout').onclick=()=>{
- if(!confirm('恢复默认按键布局？'))return;
+ if(!confirm(layoutGameId?'将默认布局套用到这款游戏？':'将默认布局恢复为出厂设置？'))return;
  remember();
  state=clone(layoutGameId?defaultLayout:DEFAULT);
  updated();
@@ -213,7 +221,25 @@ board.addEventListener('pointermove',e=>{
 for(const type of ['pointerup','pointercancel','lostpointercapture'])board.addEventListener(type,e=>{pointers.delete(e.pointerId);if(drag?.id===e.pointerId){drag=null;guides=[];}updateActive();});
 for(const type of ['touchstart','touchmove','touchend','gesturestart','gesturechange','gestureend'])board.addEventListener(type,e=>{if(e.cancelable)e.preventDefault();if(type==='touchstart')window.getSelection?.()?.removeAllRanges();},{passive:false});
 for(const type of ['contextmenu','selectstart','dragstart'])document.addEventListener(type,e=>{if(!e.target?.closest?.('input,textarea,[contenteditable=true]'))e.preventDefault();});
-window.addEventListener('blur',release);document.addEventListener('visibilitychange',()=>{if(document.hidden)release();});
+let pressedElement,pressPointer;
+function clearTouchPress(){
+ pressedElement?.classList.remove('touch-pressed');
+ pressedElement=null;
+ pressPointer=null;
+}
+document.addEventListener('pointerdown',e=>{
+ if(!e.isPrimary||!['touch','pen'].includes(e.pointerType))return;
+ clearTouchPress();
+ const control=e.target.closest?.('button, summary, select, .switch-row, a[href]');
+ if(!control||control.matches(':disabled, .switch-row:has(input:disabled)'))return;
+ pressedElement=control;
+ pressPointer=e.pointerId;
+ control.classList.add('touch-pressed');
+});
+for(const type of ['pointerup','pointercancel','lostpointercapture'])document.addEventListener(type,e=>{
+ if(e.pointerId===pressPointer)clearTouchPress();
+});
+window.addEventListener('blur',()=>{clearTouchPress();release();});
 const keyboard={Shift:'select',ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',z:'b',x:'a',a:'y',s:'x',q:'l',w:'r',Enter:'start'};
 window.addEventListener('keydown',e=>{
  if(busy||$('#rotateDialog').open||$('#gameDialog').open)return;
@@ -232,17 +258,18 @@ window.addEventListener('keyup',e=>{
 });
 function updateActive(){
  if(view!=='game'||!engine.running||isPortrait())return;
- active=held(state,pointers.values());
- for(const key of keys)active.add(key);
+ active=new Set(keys);
+ pressedControls.clear();
  let touch=null;
  for(const p of pointers.values()){
   const r=hit(state,p);
-  if(!r?.touch)continue;
+  if(r?.kind)pressedControls.add(r.id);
+  for(const key of inputsAt(r,p))active.add(key);
+  if(touch||!r?.touch)continue;
   touch={
    x:Math.min(255,Math.max(0,Math.floor((p.x-r.x)/r.width*256))),
    y:Math.min(191,Math.max(0,Math.floor((p.y-r.y)/r.height*192)))
   };
-  break;
  }
  engine.setInput(active,touch);
 }
@@ -280,7 +307,7 @@ function draw(){
    ctx.beginPath();ctx.moveTo(width,0);ctx.lineTo(width,height);ctx.stroke();ctx.setLineDash([]);
   }
  }
- for(const r of all){const on=r.kind==='dpad'?['up','down','left','right'].some(k=>active.has(k)):r.inputs.length>0&&r.inputs.every(k=>active.has(k));const isCombo=r.kind==='custom';const shade=r.color||(isCombo?(r.id==='comboA'?'lime':'blue'):'dark');let color=isCircle(r.id)?{dark:on?'#386772':'#163844',lime:'#c4ec72',blue:'#8ad6e8'}[shade]:(on?'#386772':'#163844');const ink=isCircle(r.id)&&shade!=='dark'?'#102a35':'#e9f3ed';
+ for(const r of all){const mapped=r.kind==='dpad'?['up','down','left','right'].some(k=>active.has(k)):r.inputs.length>0&&r.inputs.every(k=>active.has(k));const on=pressedControls.has(r.id)||mapped;const isCombo=r.kind==='custom';const shade=r.color||(isCombo?(r.id==='comboA'?'lime':'blue'):'dark');let color=isCircle(r.id)?{dark:on?'#386772':'#163844',lime:'#c4ec72',blue:'#8ad6e8'}[shade]:(on?'#386772':'#163844');const ink=isCircle(r.id)&&shade!=='dark'?'#102a35':'#e9f3ed';
   const mainContext=ctx,pad=6,ratio=board.width/W,lw=r.width+pad*2,lh=r.height+pad*2;
   let layer=controlLayers.get(r.id);if(!layer){const canvas=document.createElement('canvas');layer={canvas,context:canvas.getContext('2d')};controlLayers.set(r.id,layer);}
   const width=Math.ceil(lw*ratio),height=Math.ceil(lh*ratio);if(layer.canvas.width!==width||layer.canvas.height!==height){layer.canvas.width=width;layer.canvas.height=height;}
@@ -328,7 +355,7 @@ function showView(next){
 function refreshActions(){
  const hasROM=selectedGame?.hasROM===true;
  $('#panel').inert=busy;
- for(const id of ['chooseROM','importEmpty','recentROM','openSettings','homeBack','open','defaultLayout','restoreSave','updateApp','importAll','exportAll','pauseControls','pauseLibrary','pauseExport','close'])$('#'+id).disabled=busy;
+ for(const id of ['chooseROM','importEmpty','recentROM','openSettings','homeBack','open','defaultLayout','restoreOriginalLayout','restoreSave','updateApp','importAll','exportAll','pauseControls','pauseLibrary','pauseExport','close'])$('#'+id).disabled=busy;
  $('#playGame').disabled=busy||!hasROM;
  $('#forgetROM').disabled=busy||!hasROM;
  $('#resumeGame').disabled=busy||!engine.loaded;
@@ -412,12 +439,14 @@ async function initializeLibrary(){
  try{
   await refreshLibrary();
  }catch(error){$('#libraryStatus').textContent='游戏库暂不可用：'+error.message;}
+ refreshOriginalLayoutAction();
  if(layoutNotice)toast(layoutNotice);
 }
 
-async function persistCurrent(){
+const SAVE_WARNING='存档未能确认，请先导出备份';
+async function persistCurrent({pause=false}={}){
  try{
-  if(engine.loaded)await engine.save();
+  if(engine.loaded)await (pause?engine.pause({persist:true}):engine.save());
   else if(engine.faulted&&gameId){
    const bytes=await engine.readSave();
    if(bytes.length)await writeGameSave(gameId,gameFile?.name,bytes);
@@ -471,9 +500,9 @@ function resumeGame(){
 function openPause(){
  if(view!=='game'||$('#rotateDialog').open)return;
  release();
- engine.pause();
+ if(engine.running)engine.pause();
  $('#gameTitle').textContent=gameName({name:gameFile?.name});
- $('#gameStatus').textContent=engine.faulted?'游戏已停止，请返回游戏库重新打开':'';
+ $('#gameStatus').textContent=engine.faulted?'游戏已停止，请返回游戏库重新打开':canRecoverSave?SAVE_WARNING:'';
  $('#pauseExport').hidden=!canRecoverSave;
  if(!$('#gameDialog').open)$('#gameDialog').showModal();
  refreshActions();
@@ -648,8 +677,31 @@ $('#homeBack').onclick=()=>{
 $('#openSettings').onclick=()=>{
  if(busy)return;
  showView('settings');
+ refreshOriginalLayoutAction();
  void dataManager.refresh();
 };
+function originalLayout(){
+ const originalKey=STORAGE.replace(/^beta-/,'');
+ if(originalKey===STORAGE)return null;
+ try{
+  const layout=readLegacyLayout(JSON.parse(localStorage.getItem(originalKey)));
+  return JSON.stringify(layout)===JSON.stringify(defaultLayout)?null:layout;
+ }catch{return null;}
+}
+function refreshOriginalLayoutAction(){
+ $('#restoreOriginalLayout').hidden=!originalLayout();
+}
+$('#restoreOriginalLayout').onclick=()=>runBusy(async()=>{
+ await libraryReady;
+ const layout=originalLayout();
+ if(!layout||!confirm('用正式版布局替换测试版的新游戏默认布局？'))return;
+ if(!await flushLayout())throw Error('请先保存当前布局');
+ await putDefaultLayout(layout);
+ defaultLayout=layout;
+ useLayout(layout,null);
+ refreshOriginalLayoutAction();
+ toast('已导入正式版布局');
+});
 $('#chooseROM').onclick=()=>{if(!busy)$('#romFile').click();};
 $('#importEmpty').onclick=$('#chooseROM').onclick;
 $('#romFile').onchange=e=>{
@@ -766,17 +818,21 @@ async function readDSV(file){
 }
 
 function pauseInBackground(){
+ const shouldSave=!backgroundPaused&&engine.loaded&&(view==='game'||view==='editor'&&editorReturn==='game');
  backgroundPaused=true;
- void flushLayout();
+ clearTouchPress();
  release();
- if(engine.running)engine.pause();
+ if(shouldSave){
+  void persistCurrent({pause:true}).catch(()=>{
+   if(!engine.faulted)$('#gameStatus').textContent=SAVE_WARNING;
+  });
+ }else if(engine.running)engine.pause();
+ void flushLayout();
 }
 window.addEventListener('pagehide',pauseInBackground);
-document.addEventListener('visibilitychange',()=>{
- if(document.hidden){pauseInBackground();return;}
- if(view==='game'&&engine.loaded){
-  release();
-  engine.pause();
+function returnFromBackground(){
+ if(document.hidden)return;
+ if(view==='game'&&engine.loaded&&backgroundPaused){
   if(!isPortrait()){
    clearRotation();
    openPause();
@@ -784,8 +840,13 @@ document.addEventListener('visibilitychange',()=>{
    queueRotation({kind:'return-game'});
   }
  }else handleOrientation();
+}
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden)pauseInBackground();
+ else returnFromBackground();
 });
-const BUILD='0.0.1-pwa16';
+window.addEventListener('pageshow',e=>{if(e.persisted)returnFromBackground();});
+const BUILD='0.0.1-pwa17';
 let swRegistration,allowUpdateReload=false;
 function askWorker(worker,message){return new Promise((resolve,reject)=>{if(!worker){reject(Error('离线服务尚未准备好'));return;}const channel=new MessageChannel(),timer=setTimeout(()=>{channel.port1.close();reject(Error('离线服务响应超时'));},30000);channel.port1.onmessage=({data})=>{clearTimeout(timer);channel.port1.close();resolve(data);};worker.postMessage(message,[channel.port2]);});}
 async function registration(){if(!('serviceWorker' in navigator))throw Error('此浏览器不支持离线缓存');return swRegistration||=await navigator.serviceWorker.register('sw.js',{updateViaCache:'none'});}

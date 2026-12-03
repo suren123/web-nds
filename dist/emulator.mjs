@@ -14,7 +14,7 @@ export class NDSEngine{
    const resume=audio.state==='running'?Promise.resolve():audio.resume();
    if(!this.node&&!this.audioSetup){
     this.audioSetup=(async()=>{
-     if(audio.audioWorklet){try{await audio.audioWorklet.addModule('audio-worklet.js?v=0.0.1-pwa16');this.node=new AudioWorkletNode(audio,'court-audio',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]});}catch{}}
+     if(audio.audioWorklet){try{await audio.audioWorklet.addModule('audio-worklet.js?v=0.0.1-pwa17');this.node=new AudioWorkletNode(audio,'court-audio',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]});}catch{}}
      if(!this.node){this.node=audio.createScriptProcessor(2048,0,2);this.node.onaudioprocess=e=>{const l=e.outputBuffer.getChannelData(0),r=e.outputBuffer.getChannelData(1);for(let i=0;i<l.length;i++){const a=this.queue[0];if(!a)break;l[i]=a[this.offset++]/32768;r[i]=a[this.offset++]/32768;if(this.offset>=a.length){this.offset=0;this.queue.shift();}}};}
      this.node.connect(audio.destination);
     })().finally(()=>{this.audioSetup=null;});
@@ -33,7 +33,7 @@ export class NDSEngine{
  }
  async load(file,save,context={}){
   this.stop();this.faulted=false;this.lastSave=save?.slice()||new Uint8Array();this.framesReceived=0;
-  const worker=this.worker=new Worker('nds-worker.js?v=0.0.1-pwa16');
+  const worker=this.worker=new Worker('nds-worker.js?v=0.0.1-pwa17');
   await new Promise((resolve,reject)=>{
    this.loadReject=reject;
    this.loadTimer=setTimeout(()=>{if(worker===this.worker)this.fail('内核加载超时，请联网后重试');},45000);
@@ -79,10 +79,16 @@ export class NDSEngine{
  }
 
  resume(){if(!this.loaded||this.faulted)return false;this.clearAudio();this.running=true;this.worker.postMessage({type:'resume'});if(!this.muted)this.sound();return true;}
- pause(){this.running=false;this.clearAudio();if(this.pendingFrame){this.worker?.postMessage({type:'frameAck',frameId:this.pendingFrame.frameId});this.pendingFrame=null;}this.worker?.postMessage({type:'pause'});}
- requestSave(persist){
+ pause({persist=false}={}){
+  this.running=false;
+  this.clearAudio();
+  if(this.pendingFrame){this.worker?.postMessage({type:'frameAck',frameId:this.pendingFrame.frameId});this.pendingFrame=null;}
+  if(persist&&this.loaded)return this.requestSave(true,'pause');
+  this.worker?.postMessage({type:'pause'});
+ }
+ requestSave(persist,type='save'){
   if(!this.loaded||!this.worker){if(!persist)return Promise.resolve(this.lastSave.slice());return this.faulted?Promise.reject(Error('内核已停止，请先导出最近取得的存档备份')):Promise.resolve(new Uint8Array());}
-  const id=++this.seq;return new Promise((resolve,reject)=>{const t=setTimeout(()=>{this.pending.delete(id);reject(Error('读取存档超时'));},5000);this.pending.set(id,{resolve:v=>{clearTimeout(t);resolve(v);},reject:e=>{clearTimeout(t);reject(e);}});this.worker.postMessage({type:'save',id,persist});});
+  const id=++this.seq;return new Promise((resolve,reject)=>{const t=setTimeout(()=>{this.pending.delete(id);reject(Error('读取存档超时'));},5000);this.pending.set(id,{resolve:v=>{clearTimeout(t);resolve(v);},reject:e=>{clearTimeout(t);reject(e);}});this.worker.postMessage({type,id,persist});});
  }
  save(){return this.requestSave(true);}
  readSave(){return this.requestSave(false);}

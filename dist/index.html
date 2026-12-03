@@ -8,7 +8,7 @@
  <meta name="apple-mobile-web-app-title" content="Web NDS">
  <title>Web NDS</title>
  <meta name="description" content="带游戏库和可调触控的 NDS 模拟器。">
- <link rel="stylesheet" href="style.css?v=0.0.1-pwa16">
+ <link rel="stylesheet" href="style.css?v=0.0.1-pwa17">
  <link rel="manifest" href="manifest.webmanifest">
  <link rel="apple-touch-icon" href="icon-192.png">
 </head>
@@ -98,7 +98,10 @@
   </section>
   <section class="settings-group" aria-labelledby="touchSettingsHeading">
    <h2 id="touchSettingsHeading">触控</h2>
-   <div class="action-stack"><button id="defaultLayout" class="action-row" type="button">新游戏默认布局</button></div>
+   <div class="action-stack">
+    <button id="defaultLayout" class="action-row" type="button">新游戏默认布局</button>
+    <button id="restoreOriginalLayout" class="action-row" type="button" hidden>导入正式版布局</button>
+   </div>
   </section>
   <section class="settings-group data-settings" aria-labelledby="dataSettingsHeading">
    <h2 id="dataSettingsHeading">应用与数据</h2>
@@ -124,7 +127,7 @@
    </details>
    <details class="data-details">
     <summary>关于 Web NDS</summary>
-    <p>Web NDS 0.0.1 · pwa16</p>
+    <p>Web NDS 0.0.1 · pwa17</p>
     <p><a href="core/NOTICE.html" target="_blank" rel="noopener">内核来源与开源许可</a></p>
    </details>
   </section>
@@ -227,6 +230,6 @@
   </div>
  </dialog>
  <div id="toast" role="status"></div>
- <script type="module" src="app.mjs?v=0.0.1-pwa16"></script>
+ <script type="module" src="app.mjs?v=0.0.1-pwa17"></script>
 </body>
 </html>

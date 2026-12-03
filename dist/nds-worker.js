@@ -6,11 +6,17 @@ const pendingSaves=new Map(),FRAME_MS=1000/60;
 let videoVersion=0,sentVideoVersion=0,frameId=0,videoFlight=null;
 // Audio is independent from video/rAF, with one in-flight packet and <= 46ms queued.
 let audioId=0,audioFlight=null,audioPending=new Int16Array();
-var Module={locateFile:p=>'core/'+p+'?v=0.0.1-pwa16',print:()=>{},printErr:()=>{},onAbort:()=>postMessage({type:'error',message:'模拟器内核停止，请重新载入游戏'})};
+var Module={locateFile:p=>'core/'+p+'?v=0.0.1-pwa17',print:()=>{},printErr:()=>{},onAbort:()=>postMessage({type:'error',message:'模拟器内核停止，请重新载入游戏'})};
 function wasmReady(){ready=true;postMessage({type:'ready'});}
-importScripts('core/nds.js?v=0.0.1-pwa16');
+importScripts('core/nds.js?v=0.0.1-pwa17');
 function changed(){if(Module._savUpdateChangeFlag())saveGeneration++;}
-function retrySave(){clearTimeout(retryTimer);if(saveGeneration>persistedGeneration)retryTimer=setTimeout(()=>sendSave(),1000);}
+function flushDirtySave(){
+ if(retryTimer===undefined&&pendingSaves.size===0&&saveGeneration>persistedGeneration)sendSave();
+}
+function retrySave(){
+ if(retryTimer!==undefined||saveGeneration<=persistedGeneration)return;
+ retryTimer=setTimeout(()=>{retryTimer=undefined;flushDirtySave();},1000);
+}
 function sendSave(id,persist=true){
  if(!loaded){postMessage({type:'save',id,persist,bytes:new Uint8Array(0)});return;}
  changed();if(id===undefined&&autoToken!==null)return;
@@ -43,8 +49,9 @@ function loop(){
   const now=performance.now();if(now<next){timer=setTimeout(loop,next-now);return;}
   if(now-next>100)next=now;
   Module._runFrame(1,mask,touch?1:0,touch?.x||0,touch?.y||0);
-  videoVersion++;sendVideo();captureAudio();changed();
-  frames++;if(frames%120===0){const t=performance.now();postMessage({type:'fps',value:120000/(t-fpsStart)});fpsStart=t;if(saveGeneration>persistedGeneration)sendSave();}
+  changed();flushDirtySave();
+  videoVersion++;sendVideo();captureAudio();
+  frames++;if(frames%120===0){const t=performance.now();postMessage({type:'fps',value:120000/(t-fpsStart)});fpsStart=t;}
   next+=FRAME_MS;timer=setTimeout(loop,Math.max(0,next-performance.now()));
  }catch(e){running=false;postMessage({type:'error',message:'游戏运行失败：'+e.message});}
 }
@@ -60,12 +67,14 @@ onmessage=async({data:d})=>{
    loading=false;loaded=true;postMessage({type:'loaded'});
   }else if(d.type==='input'){mask=d.mask;touch=d.touch;}
   else if(d.type==='resume'&&loaded&&!running){running=true;next=performance.now();fpsStart=next;frames=0;loop();}
-  else if(d.type==='pause'){running=false;clearTimeout(timer);mask=0;touch=null;audioPending=new Int16Array();if(loaded)sendSave();}
+  else if(d.type==='pause'){running=false;clearTimeout(timer);mask=0;touch=null;audioPending=new Int16Array();if(loaded)sendSave(d.id);}
   else if(d.type==='save')sendSave(d.id,d.persist!==false);
   else if(d.type==='saveAck'&&pendingSaves.has(d.saveToken)){
    const generation=pendingSaves.get(d.saveToken);pendingSaves.delete(d.saveToken);if(autoToken===d.saveToken)autoToken=null;
-   if(d.ok)persistedGeneration=Math.max(persistedGeneration,generation);
-   retrySave();
+   if(d.ok){
+    persistedGeneration=Math.max(persistedGeneration,generation);
+    flushDirtySave();
+   }else retrySave();
   }else if(d.type==='frameAck'&&d.frameId===videoFlight){videoFlight=null;sendVideo();}
   else if(d.type==='audioAck'&&d.audioId===audioFlight){audioFlight=null;sendAudio();}
  }catch(e){loading=false;postMessage({type:'error',message:e.message});}
