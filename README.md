@@ -32,6 +32,8 @@
 
 当前网址：https://suren123.github.io/web-nds/
 
+改版真机测试：https://suren123.github.io/web-nds/beta/ 。测试版使用独立的离线缓存、ROM、存档和按键配置，可与正式版分别添加到主屏幕。
+
 ## 许可与验证范围
 
 项目采用 GPL v2；DeSmuME-wasm 来源与源码链接见 `dist/core/NOTICE.html`。已有内核运行、输入和离线逻辑检查；iPhone 真机手感仍需设备验证。

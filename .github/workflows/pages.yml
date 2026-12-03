@@ -21,6 +21,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: Check out the approved beta build
+        uses: actions/checkout@v4
+        with:
+          ref: 6aaa2bfe9a86b0e35fb3d3a9324f41a46f4d694e # webnds-library-redesign
+          path: beta-source
+          persist-credentials: false
+      - name: Stage the separate beta app
+        run: python3 scripts/stage-pages-beta.py beta-source/dist dist/beta
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
