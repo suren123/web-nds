@@ -85,7 +85,11 @@ export function validState(input){
   if(isCustom(b.id)){const inputs=src.inputs;if(!Array.isArray(inputs)||inputs.some(k=>!ASSIGNABLE.includes(k))||new Set(inputs).size!==inputs.length)throw Error('自定义按键组合无效');b.inputs=[...inputs];if(src.customLabel!==undefined&&(typeof src.customLabel!=='string'||src.customLabel.length>8))throw Error('自定义名称最多 8 个字符');b.customLabel=src.customLabel||'';b.label=b.inputs.map(k=>k.toUpperCase()).join(' + ')||'未设置';}
  }
  if(x.version===4)for(const f of s.faces){const src=x.faces.find(z=>z.id===f.id);if(src.inputs!==undefined){if(!Array.isArray(src.inputs)||src.inputs.some(k=>!ASSIGNABLE.includes(k))||new Set(src.inputs).size!==src.inputs.length)throw Error('输入组合无效');f.inputs=[...src.inputs];f.label=f.inputs.map(k=>k.toUpperCase()).join(' + ')||'未设置';}if(src.customLabel!==undefined){if(typeof src.customLabel!=='string'||src.customLabel.length>8)throw Error('自定义名称最多 8 个字符');f.customLabel=src.customLabel;}}
- for(const b of [...s.faces,...s.buttons].filter(b=>isCircle(b.id))){const src=[...x.faces||[],...x.buttons].find(z=>z.id===b.id);if(src?.color!==undefined){if(!['dark','lime','blue'].includes(src.color))throw Error('圆键颜色无效');b.color=src.color;}}
+ for(const b of [...s.faces,...s.buttons].filter(b=>isCircle(b.id))){
+  const src=[...x.faces||[],...x.buttons].find(z=>z.id===b.id);
+  if(src?.color!==undefined){if(!['dark','lime','blue'].includes(src.color))throw Error('圆键颜色无效');b.color=src.color;}
+  if(src?.holdToggle===true)b.holdToggle=true;
+ }
  s.circleSize=num(x.version>=3?x.circleSize:s.faces.find(f=>f.id==='a').size,24,100);
  for(const [group,defaultValue]of [['menuSize',{width:88,height:36}],['shoulderSize',{width:170,height:44}]])for(const k of ['width','height'])s[group][k]=num(x.version>=3?x[group]?.[k]:defaultValue[k],20,k==='width'?240:100);
  if(x.version>=3){if(typeof x.editor?.grid!=='boolean'||typeof x.editor?.snap!=='boolean')throw Error('网格设置无效');s.editor={grid:x.editor.grid,snap:x.editor.snap,gridSize:num(x.editor.gridSize,4,32)};}

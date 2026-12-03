@@ -8,9 +8,9 @@ const MAX_STATE_SIZE=32*1024*1024,CHECKPOINT_INTERVAL=15000;
 let videoVersion=0,sentVideoVersion=0,frameId=0,videoFlight=null;
 // Audio is independent from video/rAF, with one in-flight packet and <= 46ms queued.
 let audioId=0,audioFlight=null,audioPending=new Int16Array();
-var Module={locateFile:p=>'core/'+p+'?v=0.0.1-pwa18',print:()=>{},printErr:()=>{},onAbort:()=>{if(!restoringState)postMessage({type:'error',message:'模拟器内核停止，请重新载入游戏'});}};
+var Module={locateFile:p=>'core/'+p+'?v=0.0.1-pwa19',print:()=>{},printErr:()=>{},onAbort:()=>{if(!restoringState)postMessage({type:'error',message:'模拟器内核停止，请重新载入游戏'});}};
 function wasmReady(){ready=true;postMessage({type:'ready'});}
-importScripts('core/nds.js?v=0.0.1-pwa18');
+importScripts('core/nds.js?v=0.0.1-pwa19');
 function changed(){if(Module._savUpdateChangeFlag()){saveGeneration++;needsCheckpoint=true;}}
 function flushDirtySave(){
  if(retryTimer!==undefined||pendingSaves.size)return;

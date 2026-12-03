@@ -217,7 +217,7 @@ async def check_rotation_gate(page, button, *, leave_waiting=False):
         await expect(page.locator("#rotateDialog")).to_be_hidden()
 
 
-async def edit_layout(page, initial, updated=None, drag_face=None, stick_mode="fixed", new_stick_mode=None):
+async def edit_layout(page, initial, updated=None, drag_face=None, stick_mode="fixed", new_stick_mode=None, enable_hold=False):
     await page.locator("#open").click()
     await expect(page.locator("#panel")).to_be_visible()
     slider = page.locator("#allOpacity")
@@ -227,6 +227,9 @@ async def edit_layout(page, initial, updated=None, drag_face=None, stick_mode="f
     if new_stick_mode:
         await mode.select_option(new_stick_mode)
         await check_press_feedback(page, page.locator("#close"))
+    if enable_hold:
+        await page.locator("#selected").select_option("a")
+        await page.get_by_role("switch", name="持续按住").check()
     if updated is not None:
         await slider.evaluate(
             "(slider, value) => {slider.value = value; slider.dispatchEvent(new Event('input', {bubbles:true}));}",
@@ -245,6 +248,7 @@ async def edit_layout(page, initial, updated=None, drag_face=None, stick_mode="f
         await page.mouse.move(x + 25 * scale_x, y - 21 * scale_y)
         await page.mouse.up()
         await expect(page.locator("#selected")).to_have_value(drag_face["id"])
+        await expect(page.get_by_role("switch", name="持续按住")).not_to_be_checked()
     await page.locator("#close").click()
     await expect(page.locator("#panel")).to_be_hidden()
     await expect(page.locator("#detailPage")).to_be_visible()
@@ -375,6 +379,22 @@ async def check_floating_stick(page):
     await touch("touchMove", point(330, 78))
     await expect_input(0)
     await touch("touchEnd")
+
+    a_key = point(713, 345)
+    await touch("touchStart", a_key)
+    await touch("touchEnd")
+    await expect_input(1 << 7)
+    await touch("touchStart", point(320, 255))
+    steer = point(285, 255)
+    await touch("touchMove", steer)
+    await expect_input((1 << 7) | (1 << 1))
+    await touch("touchStart", steer, point(750, 25, finger=2))
+    await expect_input((1 << 7) | (1 << 1) | (1 << 11))
+    await touch("touchEnd")
+    await expect_input(1 << 7)
+    await touch("touchStart", a_key)
+    await touch("touchEnd")
+    await expect_input(0)
     await session.detach()
 
 
@@ -544,7 +564,7 @@ async def run(root, server, current, initial, source, candidate, baseline, versi
             await expect(page.locator("#detailPage").get_by_text("可离线", exact=True)).to_have_count(0)
             await check_rotation_gate(page, "#open")
             await enter_landscape(page)
-            await edit_layout(page, LEGACY_OPACITY, 42, new_stick_mode="floating")
+            await edit_layout(page, LEGACY_OPACITY, 42, new_stick_mode="floating", enable_hold=True)
             await back_to_library(page)
             await import_game(page, two)
             face = next(face for face in legacy["faces"] if face["id"] == "a")
@@ -569,7 +589,7 @@ async def run(root, server, current, initial, source, candidate, baseline, versi
             await enter_landscape(page)
             await wait_running(page)
             await check_floating_stick(page)
-            print("PASS browser: floating stick dead zone, cross-screen capture, multitouch and stylus priority", flush=True)
+            print("PASS browser: floating stick, multitouch, stylus priority and held accelerator with steering and drift", flush=True)
             await check_background_save(page, id_one)
             await check_rotate_while_playing(page, legacy)
             await pause_and_exit(page)

@@ -1,11 +1,11 @@
-import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa18';
-import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa18';
-import {installViewport} from './viewport.mjs?v=0.0.1-pwa18';
-import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa18';
-import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa18';
-import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa18';
-import {migrateLibrary,listGames,importGame,getGameFile,removeGameROM,markPlayed,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave,getGameSnapshot,putGameSnapshot,snapshotKey} from './library.mjs?v=0.0.1-pwa18';
-import {W,H,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa18';
+import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa19';
+import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa19';
+import {installViewport} from './viewport.mjs?v=0.0.1-pwa19';
+import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa19';
+import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa19';
+import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa19';
+import {migrateLibrary,listGames,importGame,getGameFile,removeGameROM,markPlayed,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave,getGameSnapshot,putGameSnapshot,snapshotKey} from './library.mjs?v=0.0.1-pwa19';
+import {W,H,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa19';
 const $=s=>document.querySelector(s),board=$('#board'),STORAGE='court-touch-layout-v1',controlLayers=new Map();
 let ctx=board.getContext('2d');
 // Keep backing buffers independent of Safari's animated viewport. CSS scales the canvas.
@@ -15,7 +15,7 @@ const portraitQuery=window.matchMedia?.('(orientation: portrait)');
 const isPortrait=()=>portraitQuery?.matches??false;
 let orientationSettled=true,appReady=false;
 const viewport=installViewport({
- onResize:release,
+ onResize:releasePointers,
  onSettled:()=>{
   orientationSettled=true;
   if(appReady)handleOrientation();
@@ -23,7 +23,7 @@ const viewport=installViewport({
 });
 if(/iPhone/i.test(navigator.userAgent||''))document.body.classList.add('iphone');
 let state=clone(DEFAULT),selected='dpad',pointers=new Map(),keys=new Set(),history=[],drag=null,saveTimer,toastTimer,active=new Set(),guides=[],multi=new Set(),multiMode=false;
-const pressedControls=new Set();
+const pressedControls=new Set(),lockedControls=new Map();
 let defaultLayout,layoutGameId=null,layoutRevision=0,writtenRevision=0,layoutWrites=Promise.resolve(true);
 let layoutRecovery=null,layoutNotice='';
 function readLegacyLayout(raw){
@@ -81,9 +81,14 @@ function refreshScreenButtons(){
 }
 
 function check(){const c=conflicts(state);$('#warning').hidden=!c.length;$('#warning').textContent=c.length?'触控区有重叠或越界：'+c.slice(0,4).map(([a,b])=>(names[a]||a)+' / '+(names[b]||b)).join('、')+'。画布外的部分不会响应；按键之间重叠时可调整间距。':'';return c;}
-function release(){engine?.setInput(new Set(),null);pointers.clear();keys.clear();active.clear();pressedControls.clear();drag=null;guides=[];}
+function releasePointers(){
+ pointers.clear();keys.clear();active.clear();pressedControls.clear();drag=null;guides=[];
+ if(lockedControls.size&&view==='game'&&engine.running&&!isPortrait()&&!document.hidden)updateActive();
+ else engine?.setInput(new Set(),null);
+}
+function release(){lockedControls.clear();releasePointers();}
 function updated(){normalizeGeometry(state);if(!objectFor(state,selected))selected='dpad';release();save();check();updateReadout();}
-function swap(){remember();release();state.hideBottom=false;state.swapped=!state.swapped;$('#hideBottom').textContent='隐藏下屏';save();toast(state.swapped?'下屏放大，触控区域已移到大屏':'上屏放大，触控区域已移到小屏');}
+function swap(){remember();releasePointers();state.hideBottom=false;state.swapped=!state.swapped;$('#hideBottom').textContent='隐藏下屏';save();toast(state.swapped?'下屏放大，触控区域已移到大屏':'上屏放大，触控区域已移到小屏');}
 $('#open').onclick=()=>requestEditor(selectedGame,'detail');
 $('#defaultLayout').onclick=()=>requestEditor(null,'settings');
 $('#exitFocus').onclick=openPause;
@@ -190,6 +195,7 @@ board.addEventListener('pointerdown',e=>{
  if(floating&&r?.touch)p.stylusId=r.id;
  p.stick=Boolean(p.stickOrigin)||r?.id==='dpad';
  if(p.stick&&[...pointers.values()].some(v=>v.stick&&!v.ignored))p.ignored=true;
+ if(r?.holdToggle&&r.inputs.length)p.toggleTarget=r.id;
  pointers.set(e.pointerId,p);
  updateActive();
 });
@@ -218,7 +224,18 @@ board.addEventListener('pointermove',e=>{
   updateActive();
  }
 });
-for(const type of ['pointerup','pointercancel','lostpointercapture'])board.addEventListener(type,e=>{pointers.delete(e.pointerId);if(drag?.id===e.pointerId){drag=null;guides=[];}updateActive();});
+for(const type of ['pointerup','pointercancel','lostpointercapture'])board.addEventListener(type,e=>{
+ const p=pointers.get(e.pointerId);
+ pointers.delete(e.pointerId);
+ if(type==='pointerup'&&p?.toggleTarget&&view==='game'&&engine.running&&!isPortrait()&&!document.hidden){
+  const r=hit(state,{...point(e),stick:false});
+  if(r?.id===p.toggleTarget){
+   if(!lockedControls.delete(r.id))lockedControls.set(r.id,r.inputs);
+  }
+ }
+ if(drag?.id===e.pointerId){drag=null;guides=[];}
+ updateActive();
+});
 for(const type of ['touchstart','touchmove','touchend','gesturestart','gesturechange','gestureend'])board.addEventListener(type,e=>{if(e.cancelable)e.preventDefault();if(type==='touchstart')window.getSelection?.()?.removeAllRanges();},{passive:false});
 for(const type of ['contextmenu','selectstart','dragstart'])document.addEventListener(type,e=>{if(!e.target?.closest?.('input,textarea,[contenteditable=true]'))e.preventDefault();});
 let pressedElement,pressPointer;
@@ -259,11 +276,13 @@ window.addEventListener('keyup',e=>{
 function updateActive(){
  if(view!=='game'||!engine.running||isPortrait())return;
  active=new Set(keys);
+ for(const inputs of lockedControls.values())for(const key of inputs)active.add(key);
  pressedControls.clear();
  let touch=null;
  for(const p of pointers.values()){
   const r=hit(state,p);
   if(r?.kind)pressedControls.add(r.id);
+  if(p.toggleTarget||r?.holdToggle)continue;
   for(const key of inputsAt(r,p))active.add(key);
   if(touch||!r?.touch)continue;
   touch={
@@ -276,6 +295,16 @@ function updateActive(){
 function circle(x,y,r,fill,stroke){ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1.5;ctx.stroke();}}
 function round(x,y,w,h,r,fill,stroke){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1;ctx.stroke();}}
 function text(t,x,y,size=12,color='#e9f3ed',align='center',weight=500){ctx.fillStyle=color;ctx.font=`${weight} ${size}px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif`;ctx.textAlign=align;ctx.textBaseline='middle';ctx.fillText(t,x,y);}
+function drawHoldIndicator(button,ink,locked){
+ const size=Math.min(12,button.width*.2);
+ const x=button.x+button.width*.72,y=button.y+button.height*.24;
+ ctx.beginPath();
+ ctx.arc(x,y,size*.25,Math.PI,2*Math.PI);
+ ctx.lineWidth=1;
+ ctx.strokeStyle=ink;
+ ctx.stroke();
+ round(x-size/2,y,size,size*.62,1.5,locked?ink:null,ink);
+}
 let showFPS=false,lastMeterLabel=0;const frameMeter=new FrameMeter();
 try{showFPS=localStorage.getItem('web-nds-show-fps')==='true';}catch{}
 $('#showFPS').checked=showFPS;$('#fpsOverlay').hidden=!showFPS;
@@ -291,7 +320,7 @@ function draw(){
  for(const s of screens(state)){round(s.x-5,s.y-5,s.width+10,s.height+10,8,'#061b24','#2c5260');ctx.fillStyle='#0a2430';ctx.fillRect(s.x,s.y,s.width,s.height);
   ctx.save();ctx.beginPath();ctx.rect(s.x,s.y,s.width,s.height);ctx.clip();
   if(engine.loaded&&layoutGameId===gameId){ctx.imageSmoothingEnabled=false;ctx.drawImage(engine.screens[s.touch?1:0],s.x,s.y,s.width,s.height);}
-  if(s.touch)for(const p of pointers.values())if(contains(s,p)&&hit(state,p)?.id===s.id){ctx.strokeStyle='#c4ec72';ctx.lineWidth=2;ctx.beginPath();ctx.arc(p.x,p.y,12,0,Math.PI*2);ctx.stroke();}ctx.restore();
+  if(s.touch)for(const p of pointers.values())if(!p.toggleTarget&&contains(s,p)&&hit(state,p)?.id===s.id){ctx.strokeStyle='#c4ec72';ctx.lineWidth=2;ctx.beginPath();ctx.arc(p.x,p.y,12,0,Math.PI*2);ctx.stroke();}ctx.restore();
  }
  if(view==='editor'&&state.editor.grid){ctx.strokeStyle='#b8e59628';ctx.lineWidth=.6;ctx.beginPath();for(let x=0;x<=W;x+=state.editor.gridSize){ctx.moveTo(x,0);ctx.lineTo(x,H);}for(let y=0;y<=H;y+=state.editor.gridSize){ctx.moveTo(0,y);ctx.lineTo(W,y);}ctx.stroke();}
  const all=rects(state);
@@ -312,7 +341,8 @@ function draw(){
   let layer=controlLayers.get(r.id);if(!layer){const canvas=document.createElement('canvas');layer={canvas,context:canvas.getContext('2d')};controlLayers.set(r.id,layer);}
   const width=Math.ceil(lw*ratio),height=Math.ceil(lh*ratio);if(layer.canvas.width!==width||layer.canvas.height!==height){layer.canvas.width=width;layer.canvas.height=height;}
   const finger=r.kind==='dpad'&&touchedStick?stickPointer:null;
-  const layerKey=JSON.stringify([r.kind,r.label,r.customLabel,r.color,r.x,r.y,r.width,r.height,on,finger?.x,finger?.y,r.kind==='dpad'?[...active].filter(k=>['up','down','left','right'].includes(k)):null]);
+  const locked=lockedControls.has(r.id);
+  const layerKey=JSON.stringify([r.kind,r.label,r.customLabel,r.color,r.x,r.y,r.width,r.height,on,r.holdToggle,locked,finger?.x,finger?.y,r.kind==='dpad'?[...active].filter(k=>['up','down','left','right'].includes(k)):null]);
   if(layer.key!==layerKey){ctx=layer.context;ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,width,height);ctx.setTransform(width/lw,0,0,height/lh,-(r.x-pad)*width/lw,-(r.y-pad)*height/lh);
   if(r.kind==='dpad'){
    const cx=r.x+r.width/2,cy=r.y+r.height/2,R=r.width/2;
@@ -322,6 +352,7 @@ function draw(){
    for(const [dx,dy]of [[0,-1],[1,0],[0,1],[-1,0]])circle(cx+dx*R*.88,cy+dy*R*.88,2,'#88adb7');
    circle(cx+vx*factor,cy+vy*factor+3,R*.36,'#061b24');circle(cx+vx*factor,cy+vy*factor,R*.36,on?'#74b8c5':'#3d6674',on?'#c4ec72':'#8db1ba');
   }else{ctx.save();const radius=['face','custom'].includes(r.kind)?r.width/2:12;round(r.x,r.y+3,r.width,r.height,radius,'#071c25');round(r.x,r.y,r.width,r.height,radius,color,on?'#e3ffbb':isCombo?null:'#2c5260');if(isCombo)drawCustomLabel(r,ink);else text(r.customLabel||r.label,r.x+r.width/2,r.y+r.height/2,r.kind==='face'?Math.min(26,r.width/Math.max(2,(r.customLabel||r.label).length*.65)):['l','r'].includes(r.id)?21:12,ink,undefined,700);if(on){ctx.strokeStyle='#e3ffbb';ctx.lineWidth=2;ctx.beginPath();ctx.roundRect(r.x-2,r.y-2,r.width+4,r.height+4,radius+2);ctx.stroke();}ctx.restore();}
+  if(r.holdToggle)drawHoldIndicator(r,ink,locked);
   layer.key=layerKey;}
   ctx=mainContext;ctx.save();ctx.globalAlpha=state.controlsOpacity/100;ctx.drawImage(layer.canvas,r.x-pad,r.y-pad,lw,lh);ctx.restore();
  }
@@ -866,7 +897,7 @@ document.addEventListener('visibilitychange',()=>{
  else returnFromBackground();
 });
 window.addEventListener('pageshow',e=>{if(e.persisted)returnFromBackground();});
-const BUILD='0.0.1-pwa18';
+const BUILD='0.0.1-pwa19';
 let swRegistration,allowUpdateReload=false;
 function askWorker(worker,message){return new Promise((resolve,reject)=>{if(!worker){reject(Error('离线服务尚未准备好'));return;}const channel=new MessageChannel(),timer=setTimeout(()=>{channel.port1.close();reject(Error('离线服务响应超时'));},30000);channel.port1.onmessage=({data})=>{clearTimeout(timer);channel.port1.close();resolve(data);};worker.postMessage(message,[channel.port2]);});}
 async function registration(){if(!('serviceWorker' in navigator))throw Error('此浏览器不支持离线缓存');return swRegistration||=await navigator.serviceWorker.register('sw.js',{updateViaCache:'none'});}
@@ -949,12 +980,21 @@ function syncEditor(){
  $('#stickMode').value=state.stickMode;
  $('#gridEnabled').checked=state.editor.grid;$('#snapEnabled').checked=state.editor.snap;$('#gridStep').value=state.editor.gridSize;
  const editable=isCircle(selected);$('#customEditor').hidden=!editable;
+ $('#holdToggle').checked=editable&&getObject().holdToggle===true;
  if(editable){const b=getObject();$('#controlColor').value=b.color||(isCustom(selected)?(selected==='comboA'?'lime':'blue'):'dark');$('#customName').value=b.customLabel||'';$('#combinationReadout').textContent=(b.inputs||[b.id]).length?'同时按住：'+(b.inputs||[b.id]).map(k=>k.toUpperCase()).join(' + '):'尚未设置，游戏中不会触发输入';for(const box of document.querySelectorAll('[data-combo-input]'))box.checked=(b.inputs||[b.id]).includes(box.dataset.comboInput);}
  $('#deleteControl').disabled=!isCircle(selected);syncSelection();
 }
 for(const [id,key]of [['gridEnabled','grid'],['snapEnabled','snap']])$('#'+id).onchange=e=>{remember();state.editor[key]=e.target.checked;save();};
 $('#gridStep').onchange=e=>{remember();state.editor.gridSize=Math.max(4,Math.min(32,Number(e.target.value)||8));save();};
 $('#controlColor').onchange=e=>{if(!isCircle(selected)||!['dark','lime','blue'].includes(e.target.value))return;remember();getObject().color=e.target.value;updated();syncEditor();};
+$('#holdToggle').onchange=e=>{
+ if(!isCircle(selected))return;
+ remember();
+ const button=getObject();
+ if(e.target.checked)button.holdToggle=true;
+ else delete button.holdToggle;
+ updated();
+};
 $('#customName').onchange=e=>{if(!isCircle(selected))return;remember();getObject().customLabel=e.target.value.trim().slice(0,8);updated();refreshControlList();$('#selected').value=selected;syncEditor();};
 for(const box of document.querySelectorAll('[data-combo-input]'))box.onchange=()=>{if(!isCircle(selected))return;remember();const b=getObject();b.inputs=ASSIGNABLE.filter(k=>document.querySelector('[data-combo-input="'+k+'"]').checked);b.label=b.inputs.map(k=>k.toUpperCase()).join(' + ')||'未设置';updated();refreshControlList();$('#selected').value=selected;syncEditor();};
 $('#multiSelect').onclick=()=>{multiMode=!multiMode;release();syncSelection();};

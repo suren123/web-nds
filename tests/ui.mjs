@@ -33,6 +33,8 @@ const exportState=async()=>{await el('#copy').onclick();return copied.layout;};c
 let s=await exportState();assert.equal(s.version,4);assert.equal(s.buttons.length,10);
 select('custom4');assert.equal(el('#customEditor').hidden,false);
 for(const box of arrays.get('[data-combo-input]'))box.checked=['x','y','l'].includes(box.dataset.comboInput);arrays.get('[data-combo-input]')[0].onchange();el('#customName').onchange({target:{value:'双打'}});s=await exportState();assert.deepEqual(s.buttons.find(b=>b.id==='custom4').inputs,['l','x','y']);assert.equal(s.buttons.find(b=>b.id==='custom4').customLabel,'双打');
+el('#holdToggle').onchange({target:{checked:true}});
+assert.equal((await exportState()).buttons.find(b=>b.id==='custom4').holdToggle,true);
 input('c-circleSize',70);s=await exportState();assert.ok(s.faces.every(f=>f.size===70));assert.ok(s.buttons.filter(b=>['comboA','comboB','custom3','custom4'].includes(b.id)).every(b=>b.width===70&&b.height===70));
 select('menu');input('c-width',90);s=await exportState();assert.ok(s.buttons.filter(b=>['menu','select','start','swap'].includes(b.id)).every(b=>b.width===90));select('l');input('c-height',48);s=await exportState();assert.ok(s.buttons.filter(b=>['l','r'].includes(b.id)).every(b=>b.height===48));
 input('allOpacity',40);s=await exportState();assert.equal(s.controlsOpacity,40);assert.ok([...s.faces,...s.buttons].every(b=>b.opacity===40));
@@ -45,9 +47,18 @@ assert.deepEqual(await exportState(),layoutBeforeRotation);
 const event=(x,y,id=1)=>({clientX:x,clientY:y,pointerId:id,preventDefault(){}}),center=id=>{const b=circles.find(r=>r.id===id);return{x:b.x+b.width/2,y:b.y+b.height/2};};
 await el('#close').onclick();const lastInput=()=>worker.messages.filter(m=>m.type==='input').at(-1);
 const a=center('comboA'),b=center('comboB');board.emit('pointerdown',event(a.x,a.y,1));assert.equal(lastInput().mask,(1<<7)|(1<<10)|(1<<11));board.emit('pointerdown',event(b.x,b.y,2));assert.equal(lastInput().mask,(1<<7)|(1<<6)|(1<<10)|(1<<11));board.emit('pointerup',event(a.x,a.y,1));assert.equal(lastInput().mask,(1<<6)|(1<<10)|(1<<11));board.emit('pointerup',event(b.x,b.y,2));assert.equal(lastInput().mask,0);
-const c=center('custom4');board.emit('pointerdown',event(c.x,c.y,3));assert.equal(lastInput().mask,(1<<8)|(1<<9)|(1<<10));board.emit('pointerup',event(c.x,c.y,3));
+const c=center('custom4'),comboMask=(1<<8)|(1<<9)|(1<<10);
+board.emit('pointerdown',event(c.x,c.y,3));assert.equal(lastInput().mask,0);
+board.emit('pointercancel',event(c.x,c.y,3));assert.equal(lastInput().mask,0);
+board.emit('pointerdown',event(c.x,c.y,3));board.emit('pointerup',event(c.x,c.y,3));assert.equal(lastInput().mask,comboMask);
+frame();
+board.emit('pointerdown',event(b.x,b.y,2));assert.equal(lastInput().mask,comboMask|(1<<6)|(1<<11));
+board.emit('pointerup',event(b.x,b.y,2));assert.equal(lastInput().mask,comboMask);
+board.emit('pointerdown',event(c.x,c.y,3));board.emit('pointerup',event(c.x,c.y,3));assert.equal(lastInput().mask,0);
+board.emit('pointerdown',event(c.x,c.y,3));board.emit('pointerup',event(c.x,c.y,3));assert.equal(lastInput().mask,comboMask);
 // Editor controls and drag keep position independent from group size.
 await pauseAndEdit();assert.equal(el('#workspace').hidden,false);
+assert.equal(lastInput().mask,0,'pausing releases locked inputs');
 board.emit('pointerdown',event(270,20));assert.equal(el('#selected').value,'menu');assert.equal(el('#gameDialog').open,false);board.emit('pointerup',event(270,20));
 el('#snapEnabled').onchange({target:{checked:false}});const originalA=circles.find(r=>r.id==='a'),ap=center('a');board.emit('pointerdown',event(ap.x,ap.y));board.emit('pointermove',event(ap.x-20,ap.y-10));board.emit('pointerup',event(ap.x-20,ap.y-10));s=await exportState();assert.equal(s.faces.find(r=>r.id==='a').x,originalA.x-20);assert.equal(s.faces.find(r=>r.id==='a').y,originalA.y-10);
 el('#selectEight').onclick();el('[data-align="horizontal"]').onclick();s=await exportState();assert.equal(new Set([...s.faces,...s.buttons.filter(b=>['comboA','comboB','custom3','custom4'].includes(b.id))].map(b=>b.y)).size,1);
