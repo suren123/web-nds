@@ -1,94 +1,377 @@
-body{--game-safe-top:env(safe-area-inset-top,0px);--game-safe-bottom:env(safe-area-inset-bottom,0px);--game-safe-left:env(safe-area-inset-left,0px);--game-safe-right:env(safe-area-inset-right,0px)}
-:root{font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:#e9f3ed;background:#091d26;color-scheme:dark;font-synthesis:none}*{box-sizing:border-box}body{margin:0;min-height:100svh}button,input,select{font:inherit}button{border:1px solid #385663;background:#173844;color:#e9f3ed;border-radius:10px;min-height:38px;padding:8px 13px;cursor:pointer;font-size:14px;touch-action:manipulation}button:active{transform:translateY(1px)}button:hover{border-color:#91b3bb}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #c4ec72;outline-offset:2px}button.primary{background:#c4ec72;border-color:#c4ec72;color:#142c34;font-weight:700}button[aria-pressed=true]{background:#284e5b;border-color:#8ad6e8;color:#a8e9f6}header{height:64px;display:flex;align-items:center;justify-content:space-between;padding:0 max(22px,env(safe-area-inset-right)) 0 max(22px,env(safe-area-inset-left));border-bottom:1px solid #25434e;background:#102a35;gap:12px}.brand{display:flex;align-items:center;gap:10px;white-space:nowrap;font-size:17px}.brandmark{display:grid;place-items:center;background:#c4ec72;color:#102a35;width:30px;height:30px;border-radius:9px;font-weight:800}.tag{font-size:11px;letter-spacing:1px;color:#8baeb6}nav{display:flex;gap:8px}main{padding:24px;max-width:1500px;margin:auto}.canvas-wrap{position:relative;width:100%;background:#102a35;border:1px solid #2c5260;border-radius:18px;overflow:hidden;aspect-ratio:874/402;box-shadow:0 20px 70px #0003}canvas{display:block;width:100%;height:100%;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.statusbar{display:flex;justify-content:space-between;gap:12px;font-size:14px;padding:16px 2px;color:#8baeb6;font-variant-numeric:tabular-nums}#live{color:#c4ec72;min-height:22px}.hint{font-size:14px;line-height:1.7;color:#9ab8c0}.hint span{display:block;color:#688994;font-size:13px}#exitFocus{display:none;position:absolute;top:6px;left:max(6px,env(safe-area-inset-left));font-size:12px;min-height:28px;padding:4px 8px;opacity:.7;background:#091d26}aside{display:none;position:fixed;right:0;top:0;bottom:0;width:360px;z-index:10;background:#102a35;box-shadow:-16px 0 80px #0008;border-left:1px solid #355560}body.panel aside{display:flex;flex-direction:column}.panel-head{display:flex;align-items:center;justify-content:space-between;padding:20px 22px;border-bottom:1px solid #2c4a56;flex-shrink:0}.eyebrow{font-size:12px;color:#8baeb6;letter-spacing:2px}h1{font-size:22px;margin:5px 0 0}h2{font-size:16px;margin:0 0 8px}.panel-body{padding:20px 22px max(24px,env(safe-area-inset-bottom));overflow-y:auto;overscroll-behavior:contain}.mode-note{font-size:14px;line-height:1.7;color:#8baeb6;margin-bottom:22px}.select-label{display:block;font-size:14px;margin-bottom:9px;color:#c7dadf}select{appearance:none;width:100%;background:#1c3b47;border:1px solid #42606b;border-radius:9px;padding:12px;color:#f0f5f1;font-size:16px;background-image:linear-gradient(45deg,transparent 50%,#8baeb6 50%),linear-gradient(135deg,#8baeb6 50%,transparent 50%);background-position:calc(100% - 18px) 20px,calc(100% - 12px) 20px;background-size:6px 6px;background-repeat:no-repeat;padding-right:34px}.control{padding-top:19px}.control-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:14px}.control input[type=number]{width:74px;border:1px solid #42606b;border-radius:7px;background:#0b232d;color:#c4ec72;padding:6px;font-size:16px;text-align:center;font-variant-numeric:tabular-nums}input[type=range]{width:100%;accent-color:#c4ec72;min-height:22px;touch-action:pan-y}.stepper{display:flex;align-items:center;gap:6px}.stepper button{padding:4px 9px;min-height:32px}.readout{margin:18px 0;padding:12px 14px;border:1px solid #39515b;border-radius:10px;font-size:13px;line-height:1.7;color:#a3c4cc}.row{display:flex;gap:8px;margin:10px 0}.row>*{flex:1}.preset{padding-top:24px}.export{margin-top:24px;padding-top:22px;border-top:1px solid #2b4a56}.export p,details p{font-size:14px;line-height:1.7;color:#9ab8c0}.wide{width:100%}.warning{font-size:13px;color:#ffc89a;background:#583f252e;border:1px solid #88633d;padding:12px;border-radius:9px;margin-top:16px;line-height:1.6}small{display:block;font-size:12px;color:#688994;margin-top:22px}details{margin-top:22px;font-size:14px;color:#afc9d0}summary{cursor:pointer}textarea{width:100%;height:150px;background:#091d26;color:#e9f3ed;border:1px solid #466875;border-radius:8px;margin-top:10px}#toast{position:fixed;bottom:max(20px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);max-width:90vw;width:max-content;z-index:50;border:1px solid #54717b;background:#1b3d49;color:#f0f5f1;border-radius:12px;padding:12px 20px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .15s}#toast.show{opacity:1}body.focus header,body.focus .statusbar,body.focus .hint{display:none}body.focus main{padding:0;width:100%;height:var(--app-height,100svh);max-width:none;display:grid;place-items:center}body.focus .canvas-wrap{width:min(100vw,calc(var(--app-height,100svh) * 874 / 402));height:min(var(--app-height,100svh),calc(100vw * 402 / 874));border:0;border-radius:0}body.focus #exitFocus{display:block}
-@media(min-width:1150px){body.panel main{margin-right:360px}body.panel header{margin-right:360px}body.panel.focus main{width:calc(100vw - 360px)}body.panel.focus .canvas-wrap{width:min(calc(100vw - 360px),calc(var(--app-height,100svh) * 874 / 402));height:auto}}
-@media(max-height:520px) and (orientation:landscape){header{height:44px;padding-inline:12px}.brand{font-size:14px}.brandmark,.tag{display:none}nav{gap:6px}nav button{min-height:30px;font-size:12px;padding:5px 9px}main{padding:8px 12px}.canvas-wrap{border-radius:10px;width:min(calc(100vw - 24px),calc((var(--app-height,100svh) - 60px) * 874 / 402));margin:auto}.statusbar,.hint{display:none}.panel-head{padding:12px 20px}.panel-body{padding-top:14px}aside{width:min(340px,55vw)}body.focus .canvas-wrap{width:min(100vw,calc(var(--app-height,100svh) * 874 / 402))}}
-@media(orientation:portrait) and (max-width:700px){header{padding:12px;height:auto;align-items:flex-start;flex-direction:column}nav{width:100%;justify-content:space-between}nav button{font-size:13px;padding:8px 10px}main{padding:18px 12px}aside{width:min(100vw,400px)}}
-[hidden]{display:none!important}a{color:#b8e596}button:disabled{opacity:.45;cursor:not-allowed}dialog{padding:0;width:min(94vw,560px);max-height:calc(var(--app-height,100svh) * .92);color:#e9f3ed;background:#102a35;border:1px solid #42606b;border-radius:20px;overflow:hidden;box-shadow:0 24px 100px #0009}dialog::backdrop{background:#03151bc9;backdrop-filter:blur(5px)}.game-body{padding:22px;overflow:auto;max-height:calc(calc(var(--app-height,100svh) * .92) - 90px)}.game-body p{color:#a4c1ca;line-height:1.6;font-size:14px;overflow-wrap:anywhere}.check{display:flex;align-items:center;gap:10px;margin:16px 0;font-size:14px}.check input{width:20px;height:20px;accent-color:#c4ec72}.game-section{border-top:1px solid #30505e;margin-top:22px;padding-top:20px}#recentROM{overflow-wrap:anywhere}body.focus #exitFocus{left:auto;right:max(8px,env(safe-area-inset-right));top:auto;bottom:8px;font-size:14px}body.focus .canvas-wrap{touch-action:none}@media(max-height:520px) and (orientation:landscape){dialog{max-height:calc(var(--app-height,100svh) * .96)}.game-body{max-height:calc(calc(var(--app-height,100svh) * .96) - 70px);padding:16px 22px}.game-section{margin-top:16px;padding-top:16px}nav button{font-size:13px}header .brand{display:none}}
-
-/* Stop iOS text selection and touch callouts around the game as well as on the canvas. */
-html,body,body *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}input,textarea,[contenteditable=true]{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}button,select,input[type=range],input[type=checkbox]{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}#board{touch-action:none;-webkit-user-drag:none}.canvas-wrap{overscroll-behavior:none}body.focus{overflow:hidden;overscroll-behavior:none}
-
-/* Portrait standalone/fullscreen: reserve physical cutout space outside the canvas. */
-@media(orientation:portrait){
- /* iOS can draw the Home Screen status bar blur below the reported inset. */
- body.iphone.standalone{--game-safe-top:calc(env(safe-area-inset-top,0px) + 16px)}
- body.focus main{height:var(--app-height,100svh);padding:var(--game-safe-top) var(--game-safe-right) var(--game-safe-bottom) var(--game-safe-left);background:#091d26}
- body.focus .canvas-wrap{width:min(calc(100vw - var(--game-safe-left) - var(--game-safe-right)),calc((var(--app-height,100svh) - var(--game-safe-top) - var(--game-safe-bottom)) * 874 / 402));height:min(calc(var(--app-height,100svh) - var(--game-safe-top) - var(--game-safe-bottom)),calc((100vw - var(--game-safe-left) - var(--game-safe-right)) * 402 / 874))}
- 
- body.focus #exitFocus{right:8px;bottom:8px}
- body .panel-head{padding-top:max(20px,var(--game-safe-top))}
- body.iphone.standalone #panel .panel-head{padding-top:max(20px,calc(var(--game-safe-top) + 8px))}
- body dialog .panel-head{padding-top:20px}
- /* Center the dialog between the system insets, including when they are asymmetric. */
- #gameDialog{
-  top:calc(var(--game-safe-top) + 8px);
-  bottom:calc(var(--game-safe-bottom) + 8px);
-  max-height:calc(var(--app-height,100svh) - var(--game-safe-top) - var(--game-safe-bottom) - 16px);
- }
- #gameDialog[open]{display:flex;flex-direction:column}
- #gameDialog .game-body{min-height:0;max-height:none}
-}
-/* Landscape tuning uses two separate columns; the panel never covers the preview. */
-@media(orientation:landscape){
- body.panel{--tuning-width:clamp(260px,34vw,360px)}
- body.panel aside{width:var(--tuning-width)}
- body.panel header{margin-right:var(--tuning-width)}
- body.panel main{width:calc(100% - var(--tuning-width));max-width:none;margin:0;margin-right:var(--tuning-width);padding:8px 12px}
- body.panel .canvas-wrap{width:100%;height:auto;aspect-ratio:874/402;max-width:calc((var(--app-height,100svh) - 70px) * 874 / 402);margin:auto}
- body.panel.focus main{width:calc(100vw - var(--tuning-width));height:var(--app-height,100svh);padding:8px 12px;display:grid;place-items:center}
- body.panel.focus .canvas-wrap{width:100%;height:auto;max-width:calc((var(--app-height,100svh) - 16px) * 874 / 402)}
- body.panel .panel-head{padding:12px 18px}
- body.panel .panel-body{padding:14px 18px max(20px,env(safe-area-inset-bottom))}
- body.panel .control-head{gap:8px}
+:root {
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-synthesis: none;
+  color: #edf4ee;
+  background: #0b1c23;
+  --ink: #edf4ee;
+  --muted: #a7b9be;
+  --background: #0b1c23;
+  --header: #102a35;
+  --surface: #142b35;
+  --raised: #193642;
+  --border: #35515b;
+  --accent: #c4ec72;
+  --accent-ink: #142b21;
+  --page-width: 64rem;
+  --page-gutter: clamp(16px, 4vw, 28px);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  overflow-anchor: none;
 }
 
-#portraitHint{display:none}.build-label{font-size:14px;font-weight:500;color:#8baeb6;margin-left:6px}
-@media(orientation:portrait){
- /* The header must start BELOW the system status bar, even outside game focus mode. */
- body:not(.focus){padding-top:var(--game-safe-top);padding-bottom:var(--game-safe-bottom)}
- body:not(.focus) header{height:auto;padding:12px max(12px,var(--game-safe-right)) 12px max(12px,var(--game-safe-left));align-items:flex-start;flex-direction:column}
- /* WebKit can extend a solid sticky header into the system status bar. The
-    header background starts at the viewport edge, above its safe-area padding. */
- body.iphone.standalone:not(.focus){padding-top:0}
- body.iphone.standalone:not(.focus) header{
-  position:sticky;
-  top:0;
-  z-index:5;
-  padding-top:calc(var(--game-safe-top) + 12px);
-  background-color:#102a35;
- }
- body.iphone.standalone #gameDialog::backdrop{backdrop-filter:none}
- body:not(.focus) #portraitHint{display:block;margin:0 0 12px;color:#9ab8c0;font-size:14px;line-height:1.6}
- body.focus #portraitHint{display:none}
- body:not(.focus) .brand .tag{font-size:13px;display:inline-block}
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  --game-safe-top: env(safe-area-inset-top, 0px);
+  --game-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --game-safe-left: env(safe-area-inset-left, 0px);
+  --game-safe-right: env(safe-area-inset-right, 0px);
+  margin: 0;
+  min-height: 100svh;
+  overflow-anchor: none;
 }
-
-.global-opacity{margin:0 0 22px;padding:14px;border:1px solid #41606b;border-radius:12px;background:#173844}.global-opacity p{font-size:13px;color:#9ab8c0;margin:8px 0 0;line-height:1.5}.global-opacity output{color:#c4ec72;font-variant-numeric:tabular-nums}
-
-.editor-section{border-top:1px solid #30505e;margin-top:20px;padding-top:18px}.editor-section p{font-size:13px;line-height:1.6;color:#9ab8c0}.combo-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0 18px}.combo-choices label,.editor-checks label{display:flex;align-items:center;gap:7px;font-size:14px}.combo-choices input,.editor-checks input{width:20px;height:20px;accent-color:#c4ec72;flex-shrink:0}.editor-checks{display:flex;flex-wrap:wrap;gap:12px;margin:14px 0}#customName{width:100%;font-size:16px;color:#e9f3ed;background:#0b232d;border:1px solid #42606b;border-radius:8px;padding:10px}#selectionCount{color:#c4ec72}.editor-section button{padding-inline:8px}
-
-/* Keep the game anchored while Safari rotates or animates its browser chrome. */
-html{overflow-anchor:none;-webkit-text-size-adjust:100%;text-size-adjust:100%}
-body{overflow-anchor:none}
-body.focus{position:fixed;top:0;left:0;right:0;height:var(--app-height,100svh);min-height:0;padding:0}
-aside{bottom:auto;height:var(--app-height,100svh)}
-@media(orientation:landscape){
- body.focus main{padding:0}
- body.focus .canvas-wrap{width:min(100vw,calc(var(--app-height,100svh) * 874 / 402));height:auto;aspect-ratio:874/402;box-shadow:none}
- body.panel.focus main{padding:8px 12px 8px max(12px,var(--game-safe-left))}
- body.panel.focus .canvas-wrap{width:100%;height:auto;max-width:calc((var(--app-height,100svh) - 16px) * 874 / 402)}
+[hidden] { display: none !important; }
+button, input, select, textarea { font: inherit; }
+button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--raised);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
-
-#fpsOverlay{position:absolute;top:8px;right:max(8px,env(safe-area-inset-right));z-index:2;pointer-events:none;padding:4px 7px;border-radius:6px;background:#061b24cc;color:#c4ec72;font:600 12px/1.4 ui-monospace,monospace;font-variant-numeric:tabular-nums}
-
-/* Preserve an edge-to-edge game canvas while keeping editor controls outside
-   the right-side camera cutout in either landscape direction. */
-@media(orientation:landscape){
- body.panel .panel-head{padding-right:max(18px,env(safe-area-inset-right,0px))}
- body.panel .panel-body{padding-right:max(18px,env(safe-area-inset-right,0px))}
+button:active { transform: translateY(1px); }
+button:disabled { opacity: .5; cursor: default; }
+button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 750; }
+button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+button.compact { padding-inline: 12px; }
+button.wide { width: 100%; }
+button.secondary-button { border-color: transparent; background: transparent; color: var(--muted); }
+a { color: var(--accent); }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: clamp(20px, 5vw, 26px); line-height: 1.3; letter-spacing: -.02em; }
+h2 { font-size: 17px; line-height: 1.35; }
+h3 { font-size: 15px; }
 
-.editor-intro{font-size:14px;line-height:1.5;color:#b8d0d6;margin:0 0 10px}
-.editor-actions{margin:0 0 12px}
-.editor-help{margin:0 0 14px;color:#a7c5ce}
-.editor-help p{margin-bottom:0}
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.notice { color: var(--muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.notice:empty { display: none; }
+
+/* The opaque full width bar gives iOS a solid color under the system status area. */
+#appHeader {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  padding-top: var(--game-safe-top);
+  background: var(--header);
+}
+.app-bar-inner {
+  width: min(100%, var(--page-width));
+  min-height: 64px;
+  margin: auto;
+  padding: 6px max(var(--page-gutter), var(--game-safe-right)) 6px max(var(--page-gutter), var(--game-safe-left));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.app-brand { display: flex; min-width: 0; align-items: center; gap: 10px; }
+#pageTitle { overflow-wrap: anywhere; }
+.app-mark { width: 26px; height: 26px; flex: 0 0 26px; color: var(--accent); }
+.app-bar-inner:has(.back-button:not([hidden])) .app-mark { display: none; }
+.bar-actions { display: flex; gap: 6px; margin-left: auto; }
+.icon-button { display: inline-grid; width: 44px; padding: 0; place-items: center; border-radius: 50%; border-color: transparent; }
+.back-button, #openSettings { background: transparent; }
+.icon-button svg { width: 22px; height: 22px; }
+#appHeader svg, .empty-icon svg, .rotate-content svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+
+.page {
+  width: min(100%, var(--page-width));
+  margin-inline: auto;
+  padding: 18px max(var(--page-gutter), var(--game-safe-right)) max(24px, var(--game-safe-bottom)) max(var(--page-gutter), var(--game-safe-left));
+}
+.page > .notice:not(:empty) { margin-bottom: 14px; }
+.library-empty { min-height: min(48svh, 300px); display: grid; align-content: center; justify-items: center; gap: 20px; }
+.library-empty:not([hidden]) ~ .game-shelf { display: none; }
+#libraryPage:has(#gameGrid:empty) .game-shelf { display: none; }
+.empty-icon { display: grid; width: 76px; height: 76px; border-radius: 22px; place-items: center; background: var(--surface); color: var(--muted); }
+.empty-icon svg { width: 35px; height: 35px; }
+.recent-card { padding: 16px; margin-bottom: 24px; border-radius: 18px; background: var(--surface); }
+.recent-card h2, .game-shelf h2 { margin-bottom: 12px; }
+.recent-content { display: grid; grid-template-columns: minmax(78px, 108px) minmax(0, 1fr); align-items: stretch; gap: 12px; }
+.recent-content-main { min-width: 0; display: grid; align-content: start; gap: 4px; }
+.recent-title { overflow-wrap: anywhere; }
+#recentROM { justify-self: stretch; margin-top: 5px; }
+.offline-label { display: inline-flex; gap: 5px; align-items: center; color: var(--accent); font-size: 13px; font-weight: 650; }
+.offline-label::before { content: "✓"; }
+.game-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.game-card {
+  display: grid;
+  align-content: start;
+  gap: 0;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 14px;
+  background: var(--surface);
+  text-align: left;
+}
+.game-card-title { display: block; padding: 10px 11px; line-height: 1.35; overflow-wrap: anywhere; }
+.game-card-status { color: var(--muted); font-size: 12px; padding: 0 11px 10px; }
+.game-cover {
+  --cover-tint: #31535c;
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  aspect-ratio: 5 / 3;
+  background: var(--cover-tint);
+  color: #f0f4ea;
+  font-size: 28px;
+  font-weight: 800;
+  text-align: center;
+}
+.game-cover::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background-image: linear-gradient(90deg, #f4fffa17 1px, transparent 1px), linear-gradient(0deg, #f4fffa17 1px, transparent 1px);
+  background-size: 12px 12px;
+  mask-image: linear-gradient(140deg, #000 0%, transparent 90%);
+}
+.game-cover img, .game-cover canvas {
+  display: block;
+  width: clamp(38px, 42%, 72px);
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: contain;
+  image-rendering: pixelated;
+  filter: drop-shadow(3px 4px 0 #0a181e55);
+}
+.game-cover[data-tint="1"] { --cover-tint: #3d5b4d; }
+.game-cover[data-tint="2"] { --cover-tint: #4e465f; }
+.game-cover[data-tint="3"] { --cover-tint: #355675; }
+.recent-card .game-cover { aspect-ratio: 1; border-radius: 11px; }
+.detail-cover { aspect-ratio: 16 / 9; min-height: 130px; max-height: 280px; border-radius: 16px; font-size: 42px; }
+.detail-content { min-width: 0; }
+.detail-title { margin-top: 16px; margin-bottom: 4px; font-size: 24px; overflow-wrap: anywhere; }
+.play-button { margin-top: 14px; min-height: 48px; font-size: 16px; }
+.detail-content .action-stack, .detail-content .notice:not(:empty) { margin-top: 12px; }
+.detail-remove { margin-top: 12px; min-height: 44px; }
+
+.action-stack { overflow: hidden; background: var(--surface); border-radius: 12px; }
+.action-row, .switch-row {
+  width: 100%;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  font-size: 15px;
+}
+.action-stack > * + * { border-top: 1px solid #9db8bf24; }
+.action-row::after { content: ""; flex: 0 0 8px; height: 8px; border-top: 1.5px solid var(--muted); border-right: 1.5px solid var(--muted); transform: rotate(45deg); margin-right: 3px; }
+.action-row:focus-visible, .switch-row:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: -3px; }
+.switch-row { cursor: pointer; }
+.switch-row input {
+  appearance: none;
+  position: relative;
+  width: 42px;
+  height: 25px;
+  flex: 0 0 42px;
+  margin: 0;
+  border: 1px solid #809ba2;
+  border-radius: 24px;
+  background: #324955;
+  cursor: pointer;
+}
+.switch-row input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 19px; height: 19px; border-radius: 50%; background: #f1f5f0; }
+.switch-row input:checked { border-color: var(--accent); background: var(--accent); }
+.switch-row input:checked::after { left: 19px; background: var(--accent-ink); }
+
+.save-game-title { margin-bottom: 12px; overflow-wrap: anywhere; }
+.save-card { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px; margin-bottom: 14px; border-radius: 13px; background: var(--surface); }
+.save-card-copy { min-width: 0; }
+.save-card-copy .notice:not(:empty) { margin-top: 5px; }
+.save-card button { flex-shrink: 0; }
+.settings-page { display: grid; align-items: start; gap: 22px; }
+.settings-group h2 { margin-bottom: 9px; font-size: 15px; }
+.settings-group .notice:not(:empty) { margin: 8px 0 10px; }
+.data-details { padding: 0 14px 8px; margin-top: 10px; border-radius: 12px; background: var(--surface); }
+.data-details:not([open]) { padding-bottom: 0; }
+.data-details p { margin-bottom: 8px; color: var(--muted); font-size: 13px; }
+.data-details summary, .editor-advanced > summary { display: list-item; min-height: 44px; padding-block: 12px; cursor: pointer; }
+.all-saves .row { align-items: center; overflow-wrap: anywhere; }
+.all-saves .row > span { min-width: 0; font-size: 13px; }
+.all-saves .row button { flex: 0 0 auto; }
+
+.row { display: flex; gap: 8px; margin: 8px 0; }
+.row > * { flex: 1; min-width: 0; }
+
+/* Gameplay keeps the 874 × 402 layout space and aspect ratio. */
+#workspace { display: none; }
+body.focus, body.panel {
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--app-height, 100svh);
+  min-height: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+body:is(.focus, .panel) #appHeader, body:is(.focus, .panel) .page { display: none; }
+.canvas-wrap { position: relative; overflow: hidden; background: var(--header); aspect-ratio: 874 / 402; touch-action: none; }
+#board { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-user-drag: none; }
+#fpsOverlay { position: absolute; z-index: 2; top: 8px; right: max(8px, var(--game-safe-right)); padding: 4px 7px; border-radius: 6px; background: #061b24cc; color: var(--accent); font: 600 12px/1.4 ui-monospace, monospace; pointer-events: none; }
+#exitFocus { display: none; position: absolute; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 8px; background: transparent; color: transparent; }
+
+/* Dialogs use an opaque surface and dim the game without blurring the status bar. */
+dialog {
+  inset-block: calc(var(--game-safe-top) + 8px) calc(var(--game-safe-bottom) + 8px);
+  width: min(90vw, 340px);
+  max-height: calc(var(--app-height, 100svh) - var(--game-safe-top) - var(--game-safe-bottom) - 16px);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  color: var(--ink);
+  background: var(--surface);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+dialog::backdrop { background: #06151cbb; }
+.pause-content, .rotate-content { padding: 16px; }
+.pause-content h2 { margin-bottom: 12px; overflow-wrap: anywhere; }
+.pause-content .notice:not(:empty) { margin-bottom: 10px; }
+.pause-content .action-stack { margin-top: 10px; background: #0d222a; }
+.rotate-content { display: grid; justify-items: center; gap: 14px; text-align: center; }
+.rotate-content svg { width: 36px; height: 36px; color: var(--accent); }
+#toast {
+  display: none;
+  position: fixed;
+  z-index: 51;
+  bottom: max(16px, var(--game-safe-bottom));
+  left: 50%;
+  max-width: 90vw;
+  width: max-content;
+  transform: translateX(-50%);
+  padding: 9px 14px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--raised);
+  color: var(--ink);
+  font-size: 14px;
+  pointer-events: none;
+}
+#toast.show { display: block; }
+
+#panel { display: none; }
+.panel-head { position: relative; min-height: 58px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--border); }
+.panel-head h2 {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.panel-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 12px 14px max(18px, var(--game-safe-bottom)); }
+#panel button { min-height: 40px; padding-inline: 8px; }
+#panel #close { min-height: 44px; padding-inline: 12px; }
+.select-label { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; }
+select, #customName, textarea {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--ink);
+  background: var(--raised);
+  font-size: 16px;
+}
+select { padding-right: 16px; }
+#controls { display: grid; gap: 12px; margin-top: 10px; }
+.control-head { display: flex; align-items: center; justify-content: space-between; gap: 5px; font-size: 13px; }
+.control-head label { min-width: 0; overflow-wrap: anywhere; }
+.control input[type="number"] {
+  width: 50px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--accent);
+  background: var(--background);
+  text-align: center;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.stepper { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+#panel .stepper button { min-width: 28px; min-height: 34px; }
+input[type="range"] { width: 100%; min-height: 24px; margin: 2px 0 0; accent-color: var(--accent); touch-action: pan-y; }
+.global-opacity { margin: 14px 0 8px; padding: 10px; border-radius: 9px; background: var(--raised); }
+.global-opacity output { color: var(--accent); font-variant-numeric: tabular-nums; }
+.editor-advanced { border-top: 1px solid var(--border); margin-top: 12px; }
+.editor-section { padding-top: 10px; margin-top: 12px; border-top: 1px solid var(--border); }
+.editor-section details > summary { padding-block: 10px; cursor: pointer; }
+.editor-section .wide + .wide { margin-top: 6px; }
+.combo-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 8px 0 12px; }
+.combo-choices label, .editor-checks label { display: flex; align-items: center; gap: 5px; min-height: 34px; overflow-wrap: anywhere; font-size: 13px; }
+.combo-choices input, .editor-checks input { width: 18px; height: 18px; accent-color: var(--accent); flex-shrink: 0; }
+.editor-checks { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-block: 8px; }
+.warning { color: #ffca9f; font-size: 13px; line-height: 1.5; padding: 8px; border-radius: 8px; background: #473533; }
+textarea { min-height: 130px; margin-top: 6px; }
+
+@media (orientation: portrait) {
+  body.iphone.standalone { --game-safe-top: calc(env(safe-area-inset-top, 0px) + 16px); }
+}
+@media (min-width: 700px), (min-width: 580px) and (orientation: landscape) {
+  .game-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .recent-content { grid-template-columns: 100px minmax(0, 280px); }
+  #recentROM { justify-self: start; min-width: 150px; }
+  .detail-page { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 18px; }
+  .detail-title { margin-top: 0; }
+  .settings-page { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .settings-page > .notice { grid-column: 1 / -1; }
+  .data-settings { grid-column: 1 / -1; }
+}
+@media (min-width: 950px) {
+  .game-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+@media (max-width: 360px) {
+  .app-bar-inner { gap: 6px; }
+  .app-brand { gap: 6px; }
+  .bar-actions { gap: 3px; }
+  .app-mark { width: 20px; height: 20px; flex-basis: 20px; }
+}
+@media (orientation: landscape) {
+  .app-bar-inner { min-height: 54px; }
+  body.focus #workspace, body.panel #workspace { display: grid; width: 100%; height: var(--app-height, 100svh); place-items: center; }
+  body.focus #workspace .canvas-wrap { width: min(100vw, calc(var(--app-height, 100svh) * 874 / 402)); }
+  body.focus #exitFocus { display: block; }
+  body.panel { --tuning-width: clamp(270px, 36vw, 360px); }
+  body.panel #workspace { width: calc(100% - var(--tuning-width)); padding: 8px 10px 8px max(10px, var(--game-safe-left)); }
+  body.panel #workspace .canvas-wrap { width: min(100%, calc((var(--app-height, 100svh) - 16px) * 874 / 402)); border-radius: 9px; }
+  body.panel #exitFocus { display: none; }
+  body.panel #panel { display: flex; flex-direction: column; position: fixed; inset: 0 0 0 auto; width: var(--tuning-width); background: var(--header); border-left: 1px solid var(--border); }
+  body.panel .panel-head, body.panel .panel-body { padding-right: max(14px, var(--game-safe-right)); }
+  body.panel .panel-head { flex-shrink: 0; }
+}

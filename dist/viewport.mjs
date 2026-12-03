@@ -1,6 +1,6 @@
 // Safari emits intermediate viewport sizes during rotation/browser-bar animation.
 // Commit after the burst; never turn visualViewport offsets into page padding.
-export function installViewport({win=window,doc=document,onResize=()=>{},delay=160}={}){
+export function installViewport({win=window,doc=document,onResize=()=>{},onSettled=()=>{},delay=160}={}){
  const style=doc.documentElement.style;
  let timer,previous='',anchorPending=false;
  const typing=()=>['INPUT','TEXTAREA','SELECT'].includes(doc.activeElement?.tagName)||doc.activeElement?.isContentEditable;
@@ -18,6 +18,7 @@ export function installViewport({win=window,doc=document,onResize=()=>{},delay=1
    anchorPending=false;
    win.scrollTo?.({top:0,left:0,behavior:'instant'});
   }
+  onSettled();
  }
  function schedule(){clearTimeout(timer);timer=setTimeout(settle,delay);}
  function anchor(){anchorPending=true;schedule();}

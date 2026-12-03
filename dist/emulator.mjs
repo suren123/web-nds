@@ -14,7 +14,7 @@ export class NDSEngine{
    const resume=audio.state==='running'?Promise.resolve():audio.resume();
    if(!this.node&&!this.audioSetup){
     this.audioSetup=(async()=>{
-     if(audio.audioWorklet){try{await audio.audioWorklet.addModule('audio-worklet.js?v=0.0.1-pwa12');this.node=new AudioWorkletNode(audio,'court-audio',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]});}catch{}}
+     if(audio.audioWorklet){try{await audio.audioWorklet.addModule('audio-worklet.js?v=0.0.1-pwa13');this.node=new AudioWorkletNode(audio,'court-audio',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]});}catch{}}
      if(!this.node){this.node=audio.createScriptProcessor(2048,0,2);this.node.onaudioprocess=e=>{const l=e.outputBuffer.getChannelData(0),r=e.outputBuffer.getChannelData(1);for(let i=0;i<l.length;i++){const a=this.queue[0];if(!a)break;l[i]=a[this.offset++]/32768;r[i]=a[this.offset++]/32768;if(this.offset>=a.length){this.offset=0;this.queue.shift();}}};}
      this.node.connect(audio.destination);
     })().finally(()=>{this.audioSetup=null;});
@@ -33,7 +33,7 @@ export class NDSEngine{
  }
  async load(file,save,context={}){
   this.stop();this.faulted=false;this.lastSave=save?.slice()||new Uint8Array();this.framesReceived=0;
-  const worker=this.worker=new Worker('nds-worker.js?v=0.0.1-pwa12');
+  const worker=this.worker=new Worker('nds-worker.js?v=0.0.1-pwa13');
   await new Promise((resolve,reject)=>{
    this.loadReject=reject;
    this.loadTimer=setTimeout(()=>{if(worker===this.worker)this.fail('内核加载超时，请联网后重试');},45000);
