@@ -763,7 +763,24 @@ const BUILD='0.0.1-pwa13';
 let swRegistration,allowUpdateReload=false;
 function askWorker(worker,message){return new Promise((resolve,reject)=>{if(!worker){reject(Error('离线服务尚未准备好'));return;}const channel=new MessageChannel(),timer=setTimeout(()=>{channel.port1.close();reject(Error('离线服务响应超时'));},30000);channel.port1.onmessage=({data})=>{clearTimeout(timer);channel.port1.close();resolve(data);};worker.postMessage(message,[channel.port2]);});}
 async function registration(){if(!('serviceWorker' in navigator))throw Error('此浏览器不支持离线缓存');return swRegistration||=await navigator.serviceWorker.register('sw.js',{updateViaCache:'none'});}
-async function offlineStatus(){try{$('#offlineStatus').textContent='正在核验离线文件…';const reg=await registration();await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(Error('首次离线缓存未完成')),25000))]);const result=await askWorker(reg.active||navigator.serviceWorker.controller,{type:'status',repair:navigator.onLine===true});$('#offlineStatus').textContent=result.ready?'离线文件校验通过 · '+result.version:'缓存不完整或损坏，请联网后重新检查';}catch(e){$('#offlineStatus').textContent=e.message;}}
+async function activeWorker(reg){
+ // A parent service worker can already be ready while this app is installing.
+ const deadline=Date.now()+25000;
+ while(reg.active?.state!=='activated'){
+  if(Date.now()>=deadline)throw Error('首次离线缓存未完成');
+  await new Promise(resolve=>setTimeout(resolve,100));
+ }
+ return reg.active;
+}
+async function offlineStatus(){
+ const status=$('#offlineStatus');
+ status.textContent='正在核验离线文件…';
+ try{
+  const worker=await activeWorker(await registration());
+  const result=await askWorker(worker,{type:'status',repair:navigator.onLine===true});
+  status.textContent=result.ready?'离线文件校验通过 · '+result.version:'缓存不完整或损坏，请联网后重新检查';
+ }catch(error){status.textContent=error.message;}
+}
 async function waitForUpdate(reg){if(reg.waiting)return reg.waiting;await reg.update();if(reg.waiting)return reg.waiting;if(!reg.installing)return null;const installing=reg.installing;return await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('新版下载超时，请保持联网后重试')),60000);const done=()=>{if(installing.state==='installed'){clearTimeout(timer);resolve(reg.waiting);}else if(installing.state==='redundant'){clearTimeout(timer);reject(Error('新版校验失败，请稍后重试'));}};installing.addEventListener('statechange',done);done();});}
 navigator.serviceWorker?.addEventListener?.('controllerchange',()=>{if(allowUpdateReload){allowUpdateReload=false;location.reload();}});
 $('#checkOffline').onclick=offlineStatus;
@@ -773,7 +790,7 @@ $('#updateApp').onclick=()=>runBusy(async()=>{
  await persistCurrent();
  const reg=await registration(),waiting=await waitForUpdate(reg);
  if(!waiting){
-  const current=await askWorker(reg.active||navigator.serviceWorker.controller,{type:'status',repair:navigator.onLine===true});
+  const current=await askWorker(await activeWorker(reg),{type:'status',repair:navigator.onLine===true});
   if(current.ready&&current.version!==BUILD){location.reload();return;}
   toast('已是最新版本 · '+BUILD);
   return;
