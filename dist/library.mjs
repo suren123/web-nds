@@ -1,5 +1,5 @@
-import {dbEntries, dbGet, dbMutate, dbPut, legacyRomIdentity, romIdentity} from './storage.mjs?v=0.0.1-pwa20';
-import {validState} from './layout.mjs?v=0.0.1-pwa20';
+import {dbEntries, dbGet, dbMutate, dbPut, legacyRomIdentity, romIdentity} from './storage.mjs?v=0.0.1-pwa21';
+import {validState} from './layout.mjs?v=0.0.1-pwa21';
 
 export const GAME_ID = /^sha256-[a-f0-9]{64}-\d+$/;
 export const DEFAULT_LAYOUT_KEY = 'layout:default';

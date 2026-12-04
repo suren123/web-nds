@@ -1,5 +1,5 @@
-import {dbEntries, dbGet} from './storage.mjs?v=0.0.1-pwa20';
-import {DEFAULT_LAYOUT_KEY, GAME_ID} from './library.mjs?v=0.0.1-pwa20';
+import {dbEntries, dbGet} from './storage.mjs?v=0.0.1-pwa21';
+import {DEFAULT_LAYOUT_KEY, GAME_ID} from './library.mjs?v=0.0.1-pwa21';
 const LIMIT=67108864;
 export function encodeSave(bytes){let text='';for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(text);}
 export function decodeBackup(raw,validateLayout){

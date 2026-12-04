@@ -183,6 +183,7 @@ def game_card(page, identifier):
 
 async def show_library(page):
     await expect(page.locator("#libraryPage")).to_be_visible()
+    await expect(page.locator("#pageTitle")).to_have_text("Web NDS")
 
 
 async def back_to_library(page):
