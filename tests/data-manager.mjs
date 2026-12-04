@@ -7,4 +7,16 @@ const result=decodeBackup(JSON.parse(JSON.stringify(bundle)),validState);assert.
 const duplicate=structuredClone(bundle);duplicate.saves.push(duplicate.saves[0]);assert.throws(()=>decodeBackup(duplicate,validState));
 for(const data of ['!BAD','A=AA','AA']){const bad=structuredClone(bundle);bad.saves[0].data=data;assert.throws(()=>decodeBackup(bad,validState));}
 const bad=structuredClone(bundle);bad.saves[0].id='recent';assert.throws(()=>decodeBackup(bad,validState));
-console.log('PASS backup: full layout/save round trip, invalid payloads and duplicate IDs rejected before writing');
+
+const gameId=id.slice(5);
+const profile=clone(DEFAULT);
+profile.dpad.x=130;
+const versionTwo={...bundle,version:2,profiles:[{id:gameId,layout:profile}]};
+const restored=decodeBackup(JSON.parse(JSON.stringify(versionTwo)),validState);
+assert.deepEqual(restored.entries.find(([key])=>key==='layout:default')?.[1],DEFAULT);
+assert.deepEqual(restored.entries.find(([key])=>key==='layout:'+gameId)?.[1],profile);
+assert.equal(result.entries.some(([key])=>key==='layout:'+gameId),false);
+assert.throws(()=>decodeBackup({...versionTwo,profiles:[versionTwo.profiles[0],versionTwo.profiles[0]]},validState));
+assert.throws(()=>decodeBackup({...versionTwo,profiles:[{id:'default',layout:DEFAULT}]},validState));
+assert.throws(()=>decodeBackup({...versionTwo,profiles:[{id:gameId,layout:{}}]},validState));
+console.log('PASS backup: v1 compatibility, v2 layout/save round trip, invalid payloads and duplicate IDs rejected before writing');

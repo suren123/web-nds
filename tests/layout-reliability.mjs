@@ -30,6 +30,10 @@ assert.equal(far.screens.main.x,874-far.screens.main.width);
 assert.equal(far.screens.main.y,402-far.screens.main.width*.75);
 const legacy=clone(DEFAULT);legacy.version=3;legacy.dpad.x=-10;
 assert.equal(validState(legacy).dpad.x,0);
+const oldProfile=clone(DEFAULT);delete oldProfile.stickMode;
+assert.equal(validState(oldProfile).stickMode,'fixed');
+assert.deepEqual(validState({...DEFAULT,stickMode:'floating'}),{...DEFAULT,stickMode:'floating'});
+assert.throws(()=>validState({...DEFAULT,stickMode:'unknown'}));
 const invalid=clone(DEFAULT);invalid.dpad.x=NaN;assert.throws(()=>validState(invalid));
 invalid.dpad.x=-1e9;assert.throws(()=>validState(invalid));
 

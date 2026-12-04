@@ -1,52 +1,122 @@
-import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa12';
-import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa12';
-import {installViewport} from './viewport.mjs?v=0.0.1-pwa12';
-import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa12';
-import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa12';
-import {dbGet,dbPut,dbPutMany,dbDelete,romIdentity,legacyRomIdentity} from './storage.mjs?v=0.0.1-pwa12';
-import {W,H,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,held,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa12';
+import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa21';
+import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa21';
+import {installViewport} from './viewport.mjs?v=0.0.1-pwa21';
+import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa21';
+import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa21';
+import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa21';
+import {migrateLibrary,listGames,importGame,getGame,getGameFile,removeGameROM,markPlayed,putGameRenderScale,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave,getGameSnapshot,putGameSnapshot,snapshotKey} from './library.mjs?v=0.0.1-pwa21';
+import {W,H,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,CUSTOM_IDS,MENU_IDS,ASSIGNABLE,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa21';
 const $=s=>document.querySelector(s),board=$('#board'),STORAGE='court-touch-layout-v1',controlLayers=new Map();
 let ctx=board.getContext('2d');
 // Keep backing buffers independent of Safari's animated viewport. CSS scales the canvas.
 const renderRatio=Math.min(globalThis.devicePixelRatio||1,2);
 board.width=Math.round(W*renderRatio);board.height=Math.round(H*renderRatio);
-const viewport=installViewport({onResize:()=>release()});
+const portraitQuery=window.matchMedia?.('(orientation: portrait)');
+const isPortrait=()=>portraitQuery?.matches??false;
+let orientationSettled=true,appReady=false;
+const viewport=installViewport({
+ onResize:releasePointers,
+ onSettled:()=>{
+  orientationSettled=true;
+  if(appReady)handleOrientation();
+ }
+});
 if(/iPhone/i.test(navigator.userAgent||''))document.body.classList.add('iphone');
-let state=clone(DEFAULT),selected='dpad',targets=false,editing=false,pointers=new Map(),keys=new Set(),history=[],drag=null,saveTimer,toastTimer,active=new Set(),scale=1,guides=[],multi=new Set(),multiMode=false;
+let state=clone(DEFAULT),selected='dpad',pointers=new Map(),keys=new Set(),history=[],drag=null,saveTimer,toastTimer,active=new Set(),guides=[],multi=new Set(),multiMode=false;
+const pressedControls=new Set(),lockedControls=new Map();
+let defaultLayout,layoutGameId=null,layoutRevision=0,writtenRevision=0,layoutWrites=Promise.resolve(true);
 let layoutRecovery=null,layoutNotice='';
-try{const saved=localStorage.getItem(STORAGE);if(saved){layoutRecovery=localStorage.getItem('court-layout-recovery');try{const raw=JSON.parse(saved);state=validState(raw);if(raw.version<3)placeAddedControls(state);if(raw.version===1)arrangeRows(state);if(raw.version===4&&JSON.stringify(raw)!==JSON.stringify(state))layoutNotice='已修复布局边界并保留原始备份';}catch{layoutRecovery=saved;layoutNotice='保存的布局无法读取，已保留原始备份，可在本机数据中导出';}if(layoutNotice){localStorage.setItem('court-layout-recovery',saved);layoutRecovery=saved;}}}catch{}
+function readLegacyLayout(raw){
+ const layout=validState(raw);
+ if(raw.version<3)placeAddedControls(layout);
+ if(raw.version===1)arrangeRows(layout);
+ return layout;
+}
+try{const saved=localStorage.getItem(STORAGE);if(saved){layoutRecovery=localStorage.getItem('court-layout-recovery');try{const raw=JSON.parse(saved);state=readLegacyLayout(raw);if(raw.version===4&&JSON.stringify({...raw,stickMode:state.stickMode})!==JSON.stringify(state))layoutNotice='已修复布局边界并保留原始备份';}catch{layoutRecovery=saved;layoutNotice='保存的布局无法读取，已保留原始备份，可在本机数据中导出';}if(layoutNotice){localStorage.setItem('court-layout-recovery',saved);layoutRecovery=saved;}}}catch{}
 
 const names={dpad:'圆形摇杆',face:'ABXY',comboA:'自定义 1',comboB:'自定义 2',custom3:'自定义 3',custom4:'自定义 4',l:'L',r:'R',a:'A',b:'B',x:'X',y:'Y',menu:'MENU',select:'SELECT',start:'START',swap:'换屏键',main:'中央大屏',mini:'左上小屏',边界:'画布边界'};
-const inputNames={left:'左',right:'右',up:'上',down:'下',reverseScreens:'换屏',menu:'菜单'};
-function toast(t){$('#toast').textContent=t;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),2600);}
+function toast(message){
+ const notice=$('#gameDialog').open?$('#gameStatus'):$('#toast');
+ notice.textContent=message;
+ notice.classList.add('show');
+ clearTimeout(toastTimer);
+ toastTimer=setTimeout(()=>notice.classList.remove('show'),2800);
+}
 function remember(){history.push(clone(state));if(history.length>40)history.shift();$('#undo').disabled=false;}
-function flushLayout(){clearTimeout(saveTimer);try{normalizeGeometry(state);const checked=validState(state);localStorage.setItem(STORAGE,JSON.stringify(checked));$('#saved').textContent='已自动保存到此浏览器';return true;}catch{$('#saved').textContent='浏览器无法保存，请导出布局备份';return false;}}
-function save(){normalizeGeometry(state);clearTimeout(saveTimer);saveTimer=setTimeout(flushLayout,180);}
+function flushLayout(){
+ clearTimeout(saveTimer);
+ if(layoutRevision===writtenRevision)return layoutWrites;
+ let layout;
+ try{layout=validState(state);}catch{toast('当前布局无法保存');return Promise.resolve(false);}
+ const revision=layoutRevision,id=layoutGameId;
+ layoutWrites=layoutWrites.then(async()=>{
+  if(revision<=writtenRevision)return true;
+  if(id)await putGameLayout(id,layout);
+  else{await putDefaultLayout(layout);defaultLayout=layout;}
+  writtenRevision=revision;
+  return true;
+ }).catch(()=>{toast('布局未能保存，请导出备份后重试');return false;});
+ return layoutWrites;
+}
+function save(){normalizeGeometry(state);refreshScreenButtons();layoutRevision++;clearTimeout(saveTimer);saveTimer=setTimeout(flushLayout,180);}
+function useLayout(layout,id){
+ state=validState(layout);
+ layoutGameId=id;
+ selected='dpad';
+ history=[];
+ multi.clear();
+ multiMode=false;
+ release();
+ $('#undo').disabled=true;
+ $('#resetLayout').textContent=id?'套用默认布局':'恢复出厂布局';
+ refreshScreenButtons();
+ syncControls();
+}
+function refreshScreenButtons(){
+ $('#hideBottom').textContent=state.hideBottom?'显示下屏':'隐藏下屏';
+ const menu=objectFor(state,'menu'),button=$('#exitFocus');
+ for(const [edge,value,base]of [['left',menu.x,W],['top',menu.y,H],['width',menu.width,W],['height',menu.height,H]]){
+  button.style?.setProperty(edge,`${100*value/base}%`);
+ }
+}
 
 function check(){const c=conflicts(state);$('#warning').hidden=!c.length;$('#warning').textContent=c.length?'触控区有重叠或越界：'+c.slice(0,4).map(([a,b])=>(names[a]||a)+' / '+(names[b]||b)).join('、')+'。画布外的部分不会响应；按键之间重叠时可调整间距。':'';return c;}
-function release(){engine?.setInput(new Set(),null);pointers.clear();keys.clear();active.clear();drag=null;guides=[];$('#live').textContent='等待按键';}
-function updated(){normalizeGeometry(state);if(!objectFor(state,selected))selected='dpad';release();$('#hideBottom').textContent=state.hideBottom?'显示下屏':'隐藏下屏';save();check();updateReadout();}
-function swap(){remember();release();state.hideBottom=false;state.swapped=!state.swapped;$('#hideBottom').textContent='隐藏下屏';save();toast(state.swapped?'下屏放大，触控区域已移到大屏':'上屏放大，触控区域已移到小屏');}
-function syncEditMode(){$('#move').setAttribute('aria-pressed',editing);$('#editPositions').setAttribute('aria-pressed',editing);$('#editPositions').textContent=editing?'停止拖动':'拖动位置';}
-let panelReturnFocus;
-function activatePanel(){panelReturnFocus=document.activeElement;syncPanelAccess();$('#selected').focus?.({preventScroll:true});}
-function syncPanelAccess(){const portrait=window.matchMedia?.('(orientation:portrait)').matches??false,open=document.body.classList.contains('panel');document.querySelector('header').inert=open&&portrait;$('#workspace').inert=open&&portrait;$('#panel').setAttribute('aria-modal',portrait?'true':'false');$('#open').setAttribute('aria-pressed',open?'true':'false');}
-function deactivatePanel(){document.querySelector('header').inert=false;$('#workspace').inert=false;$('#open').setAttribute('aria-pressed','false');panelReturnFocus?.focus?.({preventScroll:true});}
-window.addEventListener('resize',()=>{if(document.body.classList.contains('panel'))syncPanelAccess();});
-function openPanel(){release();if(engine.running){engine.pause();resumeAfterPanel=true;}document.body.classList.add('panel');$('#pauseGame').textContent=engine.loaded?'完成并继续游戏':'完成并选择游戏';syncControls();syncEditMode();activatePanel();}
-$('#open').onclick=()=>{if(!document.body.classList.contains('panel'))openPanel();else $('#selected').focus?.({preventScroll:true});};$('#exitFocus').onclick=()=>{document.body.classList.remove('focus');if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});openPanel();};
-$('#close').onclick=()=>{document.body.classList.remove('panel');deactivatePanel();editing=false;multiMode=false;syncEditMode();release();if(resumeAfterPanel){if(engine.loaded)document.body.classList.add('focus');viewport.anchor();resumeIfAllowed();resumeAfterPanel=false;}};
-$('#targets').onclick=()=>{targets=!targets;$('#targets').setAttribute('aria-pressed',targets);};
-$('#move').onclick=()=>{editing=!editing;release();if(editing){engine.pause();}else if(engine.loaded){resumeIfAllowed();}syncEditMode();toast(editing?'拖动按键或屏幕来挪位置；ABXY 每个键都能独立移动，可拖到画面上':document.body.classList.contains('panel')?'已切回点按选择模式':'已切回试按模式');};
-$('#focus').onclick=()=>{release();backgroundPaused=false;editing=false;resumeAfterPanel=false;syncEditMode();document.body.classList.remove('panel');deactivatePanel();document.body.classList.add('focus');resumeIfAllowed();viewport.anchor();if(document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(()=>{});};
+function releasePointers(){
+ pointers.clear();keys.clear();active.clear();pressedControls.clear();drag=null;guides=[];
+ if(lockedControls.size&&view==='game'&&engine.running&&!isPortrait()&&!document.hidden)updateActive();
+ else engine?.setInput(new Set(),null);
+}
+function release(){lockedControls.clear();releasePointers();}
+function updated(){normalizeGeometry(state);if(!objectFor(state,selected))selected='dpad';release();save();check();updateReadout();}
+function swap(){remember();releasePointers();state.hideBottom=false;state.swapped=!state.swapped;$('#hideBottom').textContent='隐藏下屏';save();toast(state.swapped?'下屏放大，触控区域已移到大屏':'上屏放大，触控区域已移到小屏');}
+$('#open').onclick=()=>requestEditor(selectedGame,'detail');
+$('#defaultLayout').onclick=()=>requestEditor(null,'settings');
+$('#exitFocus').onclick=openPause;
+$('#close').onclick=()=>finishEditor();
+$('#resetLayout').onclick=()=>{
+ if(!confirm(layoutGameId?'将默认布局套用到这款游戏？':'将默认布局恢复为出厂设置？'))return;
+ remember();
+ state=clone(layoutGameId?defaultLayout:DEFAULT);
+ updated();
+ syncControls();
+};
 $('#swap').onclick=swap;
 $('#rows').onclick=()=>{remember();arrangeRows(state);updated();syncControls();toast('ABXY 已排成两行，其他按键保持原位');};
 $('#allOpacity').addEventListener('pointerdown',remember);$('#allOpacity').addEventListener('keydown',e=>{if(!e.repeat)remember();});$('#allOpacity').oninput=e=>{const n=Number(e.target.value);if(!Number.isFinite(n))return;applyOpacity(state,Math.max(0,Math.min(100,Math.round(n))));updated();syncControlValues();};
+$('#stickMode').onchange=e=>{
+ remember();
+ state.stickMode=e.target.value;
+ updated();
+ syncControls();
+};
 $('#selected').onchange=e=>{selected=e.target.value;syncControls();};
 $('#undo').onclick=()=>{if(!history.length){toast('还没有可撤销的调整');return;}state=history.pop();updated();syncControls();toast('已撤销');};
 document.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>{remember();state=clone(DEFAULT);if(b.dataset.preset==='large'){state.dpad={x:60,y:214,size:160,padding:0,opacity:100};state.faces.forEach(f=>{f.x+=2;f.y+=2;f.size=58;f.padding=0;});}updated();syncControls();toast('已切换预设，可用“撤销调整”恢复');});
 const getObject=()=>objectFor(state,selected);
-function fields(){if(selected==='dpad')return[['size','摇杆直径',48,200],['padding','触控半径外扩',0,64],['x','水平位置',0,W],['y','垂直位置',0,H]];
+function fields(){if(selected==='dpad'){
+ const size=['size','摇杆直径',48,200];
+ return state.stickMode==='floating'?[size]:[size,['padding','触控半径外扩',0,64],['x','水平位置',0,W],['y','垂直位置',0,H]];
+ }
  if(isCircle(selected))return[['circleSize','圆键统一直径',24,96],['padding','触控外扩（每边）',0,32],['x','水平位置',0,W],['y','垂直位置',0,H]];
  if(['main','mini'].includes(selected))return[['width','画面宽度（保持 4:3）',80,500],['x','水平位置',0,W],['y','垂直位置',0,H]];
  return [['width','按钮宽度',36,240],['height','按钮高度',24,100],['padding','触控外扩（每边）',0,30],['x','水平位置',0,W],['y','垂直位置',0,H]];}
@@ -58,57 +128,221 @@ function setValue(key,n,min,max){const o=getObject();if(!Number.isFinite(n))retu
  updated();syncControlValues();}
 function syncControlValues(){$('#allOpacity').value=state.controlsOpacity;$('#allOpacityValue').textContent=state.controlsOpacity+'%';const o=getObject();for(const [key]of fields()){const el=$('#c-'+key),nu=$('#n-'+key);if(el)el.value=fieldValue(key);if(nu)nu.value=fieldValue(key);}updateReadout();}
 function syncControls(){refreshControlList();const container=$('#controls');container.replaceChildren();$('#selected').value=selected;
+ const position=document.createElement('details');
+ const positionTitle=document.createElement('summary');
+ positionTitle.textContent='精确位置';
+ position.append(positionTitle);
  for(const [key,label,min,max]of fields()){
   const wrap=document.createElement('div');wrap.className='control';const head=document.createElement('div');head.className='control-head';const lab=document.createElement('label');lab.textContent=label;lab.htmlFor='c-'+key;head.append(lab);const stepper=document.createElement('div');stepper.className='stepper';
   const dec=document.createElement('button');dec.textContent='−';dec.setAttribute('aria-label',label+'减一');const inc=document.createElement('button');inc.textContent='+';inc.setAttribute('aria-label',label+'加一');const num=document.createElement('input');num.type='number';num.id='n-'+key;num.min=min;num.max=max;num.step=1;num.inputMode='numeric';num.setAttribute('aria-label',label+'数值');
   stepper.append(dec,num,inc);head.append(stepper);const range=document.createElement('input');range.type='range';range.id='c-'+key;range.min=min;range.max=max;range.step=1;range.setAttribute('aria-label',label);
-  range.addEventListener('pointerdown',remember);range.addEventListener('keydown',e=>{if(!e.repeat)remember();});range.oninput=e=>setValue(key,+e.target.value,min,max);num.onfocus=remember;num.onchange=e=>{setValue(key,Number(e.target.value),min,max);syncControlValues();};dec.onclick=()=>{remember();setValue(key,fieldValue(key)-1,min,max);};inc.onclick=()=>{remember();setValue(key,fieldValue(key)+1,min,max);};wrap.append(head,range);container.append(wrap);
- }syncControlValues();syncEditor();check();}
-function updateReadout(){const o=getObject();let description;if(selected==='dpad')description=`摇杆直径 ${o.size} · 圆形触控直径 ${o.size+2*o.padding}`;else if(isCircle(selected))description=`圆键直径 ${state.circleSize} · 圆形触控直径 ${state.circleSize+2*o.padding} · 圆键大小同步`;else if(['main','mini'].includes(selected))description=`画面 ${o.width} × ${o.width*.75} · 比例 4:3`;else description=`可见 ${o.width} × ${o.height} · ${['l','r'].includes(selected)?'L / R':'顶部四键'}大小同步`;$('#sizeReadout').textContent=description;}
-function exportData(){return {app:'Web NDS',version:4,referenceSize:{width:W,height:H},device:'iPhone 17 Pro landscape',savedAt:new Date().toISOString(),layout:state,deltaMapping:deltaMapping(state),warnings:conflicts(state),note:'网页布局参数；摇杆使用圆形触控。deltaMapping 仅作位置尺寸参考，不包含网页摇杆的圆形触控逻辑。'};}
+  range.addEventListener('pointerdown',remember);range.addEventListener('keydown',e=>{if(!e.repeat)remember();});range.oninput=e=>setValue(key,+e.target.value,min,max);num.onfocus=remember;num.onchange=e=>{setValue(key,Number(e.target.value),min,max);syncControlValues();};dec.onclick=()=>{remember();setValue(key,fieldValue(key)-1,min,max);};inc.onclick=()=>{remember();setValue(key,fieldValue(key)+1,min,max);};wrap.append(head,range);
+  (key==='x'||key==='y'?position:container).append(wrap);
+ }
+ if(selected!=='dpad'||state.stickMode!=='floating')container.append(position);
+ syncControlValues();syncEditor();check();}
+function updateReadout(){const o=getObject();let description;if(selected==='dpad')description=state.stickMode==='floating'?`摇杆直径 ${o.size} · 左半屏可起杆`:`摇杆直径 ${o.size} · 圆形触控直径 ${o.size+2*o.padding}`;else if(isCircle(selected))description=`圆键直径 ${state.circleSize} · 圆形触控直径 ${state.circleSize+2*o.padding} · 圆键大小同步`;else if(['main','mini'].includes(selected))description=`画面 ${o.width} × ${o.width*.75} · 比例 4:3`;else description=`可见 ${o.width} × ${o.height} · ${['l','r'].includes(selected)?'L / R':'顶部四键'}大小同步`;$('#sizeReadout').textContent=description;}
+function exportData(){return {app:'Web NDS',version:4,referenceSize:{width:W,height:H},device:'iPhone 17 Pro landscape',savedAt:new Date().toISOString(),layout:state,deltaMapping:deltaMapping(state),warnings:conflicts(state),note:'网页布局参数。deltaMapping 仅作固定摇杆的位置和尺寸参考。'};}
 function json(){return JSON.stringify(exportData(),null,2);}
 $('#download').onclick=()=>{const blob=new Blob([json()],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Web-NDS-layout.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);toast('已导出；可把 JSON 文件发回聊天');};
 $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(json());toast('已复制完整布局参数');}catch{const t=$('#fallback');t.hidden=false;t.value=json();t.focus();t.select();toast('请长按下方文本框，选择全选并复制');}};
-$('#import').onclick=()=>$('#file').click();$('#file').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{if(f.size>200000)throw Error('文件太大，请选择布局 JSON');const raw=JSON.parse(await f.text()),s=validState(raw);if((raw.layout||raw).version<3)placeAddedControls(s);remember();state=s;updated();syncControls();toast('布局已导入');}catch(err){toast(err.message||'无法读取此文件');}e.target.value='';};
+let importLayoutTarget=null;
+$('#import').onclick=()=>{if(view==='editor'&&!busy){importLayoutTarget={id:layoutGameId};$('#file').click();}};
+$('#file').onchange=e=>{
+ const file=e.target.files[0],target=importLayoutTarget;
+ e.target.value='';
+ importLayoutTarget=null;
+ if(!file||view!=='editor'||target?.id!==layoutGameId)return;
+ return runBusy(async()=>{
+  if(file.size>200000)throw Error('文件太大，请选择布局 JSON');
+  const raw=JSON.parse(await file.text()),layout=validState(raw);
+  if((raw.layout||raw).version<3)placeAddedControls(layout);
+  remember();
+  state=layout;
+  updated();
+  syncControls();
+  if(await flushLayout())toast('布局已导入');
+ });
+};
 function point(e){const r=board.getBoundingClientRect();return {x:(e.clientX-r.left)*W/r.width,y:(e.clientY-r.top)*H/r.height};}
 function choose(r){selected=r.id;$('#selected').value=selected;syncControls();}
-board.addEventListener('pointerdown',e=>{e.preventDefault();board.setPointerCapture(e.pointerId);const p=point(e),r=editing||document.body.classList.contains('panel')?hitForEdit(state,p,selected):hit(state,p);if(document.body.classList.contains('panel')&&!editing){if(r)choose(r);return;}if(editing){if(!r||drag)return;if(multiMode&&!['main','mini'].includes(r.id)){if(multi.has(r.id))multi.delete(r.id);else multi.add(r.id);choose(r);syncSelection();return;}remember();choose(r);drag={id:e.pointerId,start:p,original:clone(getObject())};return;}
- p.stick=r?.id==='dpad';if(p.stick&&[...pointers.values()].some(v=>v.stick))p.ignored=true;pointers.set(e.pointerId,p);if(r?.id==='swap'){swap();}if(r?.id==='menu')openGame();if(r?.kind==='custom'&&!r.inputs.length){selected=r.id;openPanel();toast('勾选输入，为这个自定义键设置组合');}updateActive();});
-board.addEventListener('pointermove',e=>{if(editing&&drag?.id===e.pointerId){const p=point(e),o=getObject(),a=drag.original;const dx=p.x-drag.start.x,dy=p.y-drag.start.y;const snapped=snapPosition(state,selected,a.x+dx,a.y+dy);o.x=snapped.x;o.y=snapped.y;guides=snapped.guides;syncControlValues();check();save();return;}if(pointers.has(e.pointerId)){e.preventDefault();const previous=pointers.get(e.pointerId);pointers.set(e.pointerId,{...point(e),stick:previous.stick,ignored:previous.ignored});updateActive();}});
-for(const type of ['pointerup','pointercancel','lostpointercapture'])board.addEventListener(type,e=>{pointers.delete(e.pointerId);if(drag?.id===e.pointerId){drag=null;guides=[];}updateActive();});
+board.addEventListener('pointerdown',e=>{
+ e.preventDefault();
+ if(busy||isPortrait())return;
+ board.setPointerCapture(e.pointerId);
+ const p=point(e);
+ if(view==='editor'){
+  const r=hitForEdit(state,p,selected);
+  if(!r||drag)return;
+  if(multiMode&&!['main','mini'].includes(r.id)){
+   if(multi.has(r.id))multi.delete(r.id);else multi.add(r.id);
+   choose(r);
+   return;
+  }
+  choose(r);
+  drag={id:e.pointerId,start:p,original:clone(getObject()),moved:false};
+  return;
+ }
+ if(view!=='game'||!engine.running||$('#gameDialog').open)return;
+ const floating=state.stickMode==='floating';
+ if(floating)p.stick=false;
+ const r=hit(state,p);
+ if(r?.id==='menu'){openPause();return;}
+ if(r?.id==='swap'){swap();return;}
+ if(floating&&!r?.kind&&!r?.touch&&contains(FLOATING_STICK_ZONE,p)){
+  p.stickOrigin={x:p.x,y:p.y};
+ }
+ if(floating&&r?.touch)p.stylusId=r.id;
+ p.stick=Boolean(p.stickOrigin)||r?.id==='dpad';
+ if(p.stick&&[...pointers.values()].some(v=>v.stick&&!v.ignored))p.ignored=true;
+ if(r?.holdToggle&&r.inputs.length)p.toggleTarget=r.id;
+ pointers.set(e.pointerId,p);
+ updateActive();
+});
+board.addEventListener('pointermove',e=>{
+ if(isPortrait())return;
+ if(view==='editor'&&drag?.id===e.pointerId){
+  const p=point(e),dx=p.x-drag.start.x,dy=p.y-drag.start.y;
+  if(!drag.moved){
+   if(Math.hypot(dx,dy)<2)return;
+   remember();
+   drag.moved=true;
+  }
+  const snapped=snapPosition(state,selected,drag.original.x+dx,drag.original.y+dy);
+  const object=getObject();
+  object.x=snapped.x;
+  object.y=snapped.y;
+  guides=snapped.guides;
+  syncControlValues();
+  check();
+  save();
+  return;
+ }
+ if(pointers.has(e.pointerId)){
+  e.preventDefault();
+  Object.assign(pointers.get(e.pointerId),point(e));
+  updateActive();
+ }
+});
+for(const type of ['pointerup','pointercancel','lostpointercapture'])board.addEventListener(type,e=>{
+ const p=pointers.get(e.pointerId);
+ pointers.delete(e.pointerId);
+ if(type==='pointerup'&&p?.toggleTarget&&view==='game'&&engine.running&&!isPortrait()&&!document.hidden){
+  const r=hit(state,{...point(e),stick:false});
+  if(r?.id===p.toggleTarget){
+   if(!lockedControls.delete(r.id))lockedControls.set(r.id,r.inputs);
+  }
+ }
+ if(drag?.id===e.pointerId){drag=null;guides=[];}
+ updateActive();
+});
 for(const type of ['touchstart','touchmove','touchend','gesturestart','gesturechange','gestureend'])board.addEventListener(type,e=>{if(e.cancelable)e.preventDefault();if(type==='touchstart')window.getSelection?.()?.removeAllRanges();},{passive:false});
 for(const type of ['contextmenu','selectstart','dragstart'])document.addEventListener(type,e=>{if(!e.target?.closest?.('input,textarea,[contenteditable=true]'))e.preventDefault();});
-window.addEventListener('blur',release);document.addEventListener('visibilitychange',()=>{if(document.hidden)release();});
+let pressedElement,pressPointer;
+function clearTouchPress(){
+ pressedElement?.classList.remove('touch-pressed');
+ pressedElement=null;
+ pressPointer=null;
+}
+document.addEventListener('pointerdown',e=>{
+ if(!e.isPrimary||!['touch','pen'].includes(e.pointerType))return;
+ clearTouchPress();
+ const control=e.target.closest?.('button, summary, select, .switch-row, a[href]');
+ if(!control||control.matches(':disabled, .switch-row:has(input:disabled)'))return;
+ pressedElement=control;
+ pressPointer=e.pointerId;
+ control.classList.add('touch-pressed');
+});
+for(const type of ['pointerup','pointercancel','lostpointercapture'])document.addEventListener(type,e=>{
+ if(e.pointerId===pressPointer)clearTouchPress();
+});
+window.addEventListener('blur',()=>{clearTouchPress();release();});
 const keyboard={Shift:'select',ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',z:'b',x:'a',a:'y',s:'x',q:'l',w:'r',Enter:'start'};
-window.addEventListener('keydown',e=>{if(busy){if(e.key==='Escape')e.preventDefault();return;}if(e.key==='Escape'){if(document.body.classList.contains('panel')){$('#close').click();return;}document.body.classList.remove('focus','panel');deactivatePanel();editing=false;$('#move').setAttribute('aria-pressed',false);release();return;}if($('#gameDialog').open||document.body.classList.contains('panel')||editing||['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return;const k=keyboard[e.key];if(k){e.preventDefault();keys.add(k);updateActive();}});window.addEventListener('keyup',e=>{const k=keyboard[e.key];if(k){keys.delete(k);updateActive();}});
-function updateActive(){if(editing)return;active=held(state,pointers.values());for(const k of keys)active.add(k);$('#live').textContent=active.size?'按下：'+[...active].map(k=>inputNames[k]||k.toUpperCase()).join(' + ')+(pointers.size?' · '+pointers.size+' 指':''):'等待按键';let touch=null;for(const p of pointers.values()){const r=hit(state,p);if(r?.touch){touch={x:Math.min(255,Math.max(0,Math.floor((p.x-r.x)/r.width*256))),y:Math.min(191,Math.max(0,Math.floor((p.y-r.y)/r.height*192)))};break;}}engine.setInput(active,touch);}
+window.addEventListener('keydown',e=>{
+ if(busy||$('#rotateDialog').open||$('#gameDialog').open)return;
+ if(e.key==='Escape'){
+  if(view==='editor')finishEditor();
+  else if(view==='game')openPause();
+  return;
+ }
+ if(view!=='game'||!engine.running||isPortrait()||['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return;
+ const key=keyboard[e.key];
+ if(key){e.preventDefault();keys.add(key);updateActive();}
+});
+window.addEventListener('keyup',e=>{
+ const key=keyboard[e.key];
+ if(key&&keys.delete(key))updateActive();
+});
+function updateActive(){
+ if(view!=='game'||!engine.running||isPortrait())return;
+ active=new Set(keys);
+ for(const inputs of lockedControls.values())for(const key of inputs)active.add(key);
+ pressedControls.clear();
+ let touch=null;
+ for(const p of pointers.values()){
+  const r=hit(state,p);
+  if(r?.kind)pressedControls.add(r.id);
+  if(p.toggleTarget||r?.holdToggle)continue;
+  for(const key of inputsAt(r,p))active.add(key);
+  if(touch||!r?.touch)continue;
+  touch={
+   x:Math.min(255,Math.max(0,Math.floor((p.x-r.x)/r.width*256))),
+   y:Math.min(191,Math.max(0,Math.floor((p.y-r.y)/r.height*192)))
+  };
+ }
+ engine.setInput(active,touch);
+}
 function circle(x,y,r,fill,stroke){ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1.5;ctx.stroke();}}
 function round(x,y,w,h,r,fill,stroke){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1;ctx.stroke();}}
 function text(t,x,y,size=12,color='#e9f3ed',align='center',weight=500){ctx.fillStyle=color;ctx.font=`${weight} ${size}px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif`;ctx.textAlign=align;ctx.textBaseline='middle';ctx.fillText(t,x,y);}
-let showFPS=false,lastFPS=null,lastFPSTime=0,lastMeterLabel=0;const frameMeter=new FrameMeter();
+function drawHoldIndicator(button,ink,locked){
+ const size=Math.min(12,button.width*.2);
+ const x=button.x+button.width*.72,y=button.y+button.height*.24;
+ ctx.beginPath();
+ ctx.arc(x,y,size*.25,Math.PI,2*Math.PI);
+ ctx.lineWidth=1;
+ ctx.strokeStyle=ink;
+ ctx.stroke();
+ round(x-size/2,y,size,size*.62,1.5,locked?ink:null,ink);
+}
+let showFPS=false,lastMeterLabel=0;const frameMeter=new FrameMeter();
 try{showFPS=localStorage.getItem('web-nds-show-fps')==='true';}catch{}
 $('#showFPS').checked=showFPS;$('#fpsOverlay').hidden=!showFPS;
 $('#showFPS').onchange=e=>{showFPS=e.target.checked;$('#fpsOverlay').hidden=!showFPS;try{localStorage.setItem('web-nds-show-fps',String(showFPS));}catch{toast('无法保存帧率开关设置');}};
 function draw(){
+ if((view!=='editor'&&view!=='game')||isPortrait()){requestAnimationFrame(draw);return;}
  engine.presentFrame();
  const now=performance.now(),meter=frameMeter.sample(engine.framesReceived,now,engine.loaded&&engine.running);
  if(showFPS&&(now-lastMeterLabel>250||!engine.running)){const label=!engine.loaded?'FPS —':!engine.running?'已暂停':`FPS ${meter.fps??'—'}`;if($('#fpsOverlay').textContent!==label)$('#fpsOverlay').textContent=label;lastMeterLabel=now;}
- if(engine.loaded&&engine.running)$('#fps').textContent=`FPS ${meter.fps??'—'}`;
-
- const box=board.getBoundingClientRect();ctx.setTransform(board.width/W,0,0,board.height/H,0,0);scale=box.width/W;const scaleText='显示比例 '+Math.round(scale*100)+'%';if($('#scale').textContent!==scaleText)$('#scale').textContent=scaleText;
- ctx.fillStyle='#102a35';ctx.fillRect(0,0,W,H);ctx.strokeStyle='#1c3d48';ctx.lineWidth=1;for(let x=-H;x<W;x+=48){ctx.beginPath();ctx.moveTo(x,H);ctx.lineTo(x+H,0);ctx.stroke();}
+ ctx.setTransform(board.width/W,0,0,board.height/H,0,0);
+ ctx.fillStyle='#0d252e';
+ ctx.fillRect(0,0,W,H);
  for(const s of screens(state)){round(s.x-5,s.y-5,s.width+10,s.height+10,8,'#061b24','#2c5260');ctx.fillStyle='#0a2430';ctx.fillRect(s.x,s.y,s.width,s.height);
   ctx.save();ctx.beginPath();ctx.rect(s.x,s.y,s.width,s.height);ctx.clip();
-  if(engine.loaded){ctx.imageSmoothingEnabled=false;ctx.drawImage(engine.screens[s.touch?1:0],s.x,s.y,s.width,s.height);}else{text(s.touch?'下屏 · 支持触摸':'上屏 · 原版游戏画面',s.x+s.width/2,s.y+s.height*.4,Math.min(16,s.width/10),'#b8d7de');text('点顶部「游戏」导入 .nds',s.x+s.width/2,s.y+s.height*.65,Math.min(12,s.width/14),'#8baeb6');}
-  if(s.touch)for(const p of pointers.values())if(contains(s,p)&&hit(state,p)?.id===s.id){ctx.strokeStyle='#c4ec72';ctx.lineWidth=2;ctx.beginPath();ctx.arc(p.x,p.y,12,0,Math.PI*2);ctx.stroke();text('触摸',p.x,p.y-22,11,'#c4ec72');}ctx.restore();
+  if(engine.loaded&&layoutGameId===gameId){ctx.imageSmoothingEnabled=false;ctx.drawImage(engine.screens[s.touch?1:0],s.x,s.y,s.width,s.height);}
+  if(s.touch)for(const p of pointers.values())if(!p.toggleTarget&&contains(s,p)&&hit(state,p)?.id===s.id){ctx.strokeStyle='#c4ec72';ctx.lineWidth=2;ctx.beginPath();ctx.arc(p.x,p.y,12,0,Math.PI*2);ctx.stroke();}ctx.restore();
  }
- if((editing||document.body.classList.contains('panel'))&&state.editor.grid){ctx.strokeStyle='#b8e59628';ctx.lineWidth=.6;ctx.beginPath();for(let x=0;x<=W;x+=state.editor.gridSize){ctx.moveTo(x,0);ctx.lineTo(x,H);}for(let y=0;y<=H;y+=state.editor.gridSize){ctx.moveTo(0,y);ctx.lineTo(W,y);}ctx.stroke();}
- const all=rects(state);for(const r of all){const on=r.kind==='dpad'?['up','down','left','right'].some(k=>active.has(k)):r.inputs.length>0&&r.inputs.every(k=>active.has(k));const isCombo=r.kind==='custom';const shade=r.color||(isCombo?(r.id==='comboA'?'lime':'blue'):'dark');let color=isCircle(r.id)?{dark:on?'#386772':'#163844',lime:'#c4ec72',blue:'#8ad6e8'}[shade]:(on?'#386772':'#163844');const ink=isCircle(r.id)&&shade!=='dark'?'#102a35':'#e9f3ed';
+ if(view==='editor'&&state.editor.grid){ctx.strokeStyle='#b8e59628';ctx.lineWidth=.6;ctx.beginPath();for(let x=0;x<=W;x+=state.editor.gridSize){ctx.moveTo(x,0);ctx.lineTo(x,H);}for(let y=0;y<=H;y+=state.editor.gridSize){ctx.moveTo(0,y);ctx.lineTo(W,y);}ctx.stroke();}
+ const all=rects(state);
+ const stickPointer=[...pointers.values()].find(p=>p.stick&&!p.ignored);
+ const touchedStick=stickPointer&&hit(state,stickPointer);
+ if(state.stickMode==='floating'){
+  all.shift();
+  if(touchedStick)all.unshift(touchedStick);
+  if(view==='editor'){
+   const {width,height}=FLOATING_STICK_ZONE;
+   ctx.fillStyle='#8ad6e812';ctx.fillRect(0,0,width,height);
+   ctx.strokeStyle='#8ad6e8';ctx.lineWidth=1;ctx.setLineDash([5,4]);
+   ctx.beginPath();ctx.moveTo(width,0);ctx.lineTo(width,height);ctx.stroke();ctx.setLineDash([]);
+  }
+ }
+ for(const r of all){const mapped=r.kind==='dpad'?['up','down','left','right'].some(k=>active.has(k)):r.inputs.length>0&&r.inputs.every(k=>active.has(k));const on=pressedControls.has(r.id)||mapped;const isCombo=r.kind==='custom';const shade=r.color||(isCombo?(r.id==='comboA'?'lime':'blue'):'dark');let color=isCircle(r.id)?{dark:on?'#386772':'#163844',lime:'#c4ec72',blue:'#8ad6e8'}[shade]:(on?'#386772':'#163844');const ink=isCircle(r.id)&&shade!=='dark'?'#102a35':'#e9f3ed';
   const mainContext=ctx,pad=6,ratio=board.width/W,lw=r.width+pad*2,lh=r.height+pad*2;
   let layer=controlLayers.get(r.id);if(!layer){const canvas=document.createElement('canvas');layer={canvas,context:canvas.getContext('2d')};controlLayers.set(r.id,layer);}
   const width=Math.ceil(lw*ratio),height=Math.ceil(lh*ratio);if(layer.canvas.width!==width||layer.canvas.height!==height){layer.canvas.width=width;layer.canvas.height=height;}
-  const finger=r.kind==='dpad'?[...pointers.values()].find(p=>!p.ignored&&hit(state,p)?.id==='dpad'):null;
-  const layerKey=JSON.stringify([r.kind,r.label,r.customLabel,r.color,r.x,r.y,r.width,r.height,on,finger?.x,finger?.y,r.kind==='dpad'?[...active].filter(k=>['up','down','left','right'].includes(k)):null]);
+  const finger=r.kind==='dpad'&&touchedStick?stickPointer:null;
+  const locked=lockedControls.has(r.id);
+  const layerKey=JSON.stringify([r.kind,r.label,r.customLabel,r.color,r.x,r.y,r.width,r.height,on,r.holdToggle,locked,finger?.x,finger?.y,r.kind==='dpad'?[...active].filter(k=>['up','down','left','right'].includes(k)):null]);
   if(layer.key!==layerKey){ctx=layer.context;ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,width,height);ctx.setTransform(width/lw,0,0,height/lh,-(r.x-pad)*width/lw,-(r.y-pad)*height/lh);
   if(r.kind==='dpad'){
    const cx=r.x+r.width/2,cy=r.y+r.height/2,R=r.width/2;
@@ -118,98 +352,676 @@ function draw(){
    for(const [dx,dy]of [[0,-1],[1,0],[0,1],[-1,0]])circle(cx+dx*R*.88,cy+dy*R*.88,2,'#88adb7');
    circle(cx+vx*factor,cy+vy*factor+3,R*.36,'#061b24');circle(cx+vx*factor,cy+vy*factor,R*.36,on?'#74b8c5':'#3d6674',on?'#c4ec72':'#8db1ba');
   }else{ctx.save();const radius=['face','custom'].includes(r.kind)?r.width/2:12;round(r.x,r.y+3,r.width,r.height,radius,'#071c25');round(r.x,r.y,r.width,r.height,radius,color,on?'#e3ffbb':isCombo?null:'#2c5260');if(isCombo)drawCustomLabel(r,ink);else text(r.customLabel||r.label,r.x+r.width/2,r.y+r.height/2,r.kind==='face'?Math.min(26,r.width/Math.max(2,(r.customLabel||r.label).length*.65)):['l','r'].includes(r.id)?21:12,ink,undefined,700);if(on){ctx.strokeStyle='#e3ffbb';ctx.lineWidth=2;ctx.beginPath();ctx.roundRect(r.x-2,r.y-2,r.width+4,r.height+4,radius+2);ctx.stroke();}ctx.restore();}
+  if(r.holdToggle)drawHoldIndicator(r,ink,locked);
   layer.key=layerKey;}
   ctx=mainContext;ctx.save();ctx.globalAlpha=state.controlsOpacity/100;ctx.drawImage(layer.canvas,r.x-pad,r.y-pad,lw,lh);ctx.restore();
  }
- if(targets||editing){const bad=new Set(conflicts(state).flat());ctx.setLineDash([5,4]);for(const r of all){const f=expanded(r);ctx.fillStyle=bad.has(r.id)?'#ff9b6220':'#8ad6e80d';if(['dpad','face','custom'].includes(r.kind)){ctx.beginPath();ctx.arc(r.x+r.width/2,r.y+r.height/2,f.width/2,0,Math.PI*2);ctx.fill();}else ctx.fillRect(f.x,f.y,f.width,f.height);ctx.strokeStyle=bad.has(r.id)?'#ffb17f':'#8ad6e8';ctx.lineWidth=1;if(['dpad','face','custom'].includes(r.kind)){ctx.beginPath();ctx.arc(r.x+r.width/2,r.y+r.height/2,f.width/2,0,Math.PI*2);ctx.stroke();}else ctx.strokeRect(f.x,f.y,f.width,f.height);}ctx.setLineDash([]);}
- if(editing||document.body.classList.contains('panel')){const chosen=all.filter(r=>r.id===selected||multi.has(r.id)).concat(screens(state).filter(r=>r.id===selected));for(const r of chosen){ctx.strokeStyle='#c4ec72';ctx.lineWidth=2;if(['dpad','face','custom'].includes(r.kind)){ctx.beginPath();ctx.arc(r.x+r.width/2,r.y+r.height/2,r.width/2+5,0,Math.PI*2);ctx.stroke();}else ctx.strokeRect(r.x-5,r.y-5,r.width+10,r.height+10);}text(editing?multiMode?'多选模式 · 点按需要排列的按键':'拖动模式 · 拖动按键或屏幕':'点按选择 · 点击按键后调整',W/2,13,10,'#c4ec72');}
- if(editing&&guides.length){ctx.strokeStyle='#f5c86a';ctx.lineWidth=1;ctx.setLineDash([4,3]);for(const g of guides){ctx.beginPath();if(g.axis==='x'){ctx.moveTo(g.value,0);ctx.lineTo(g.value,H);}else{ctx.moveTo(0,g.value);ctx.lineTo(W,g.value);}ctx.stroke();}ctx.setLineDash([]);}
+ if(view==='editor'){const bad=new Set(conflicts(state).flat());ctx.setLineDash([5,4]);for(const r of all){const f=expanded(r);ctx.fillStyle=bad.has(r.id)?'#ff9b6220':'#8ad6e80d';if(['dpad','face','custom'].includes(r.kind)){ctx.beginPath();ctx.arc(r.x+r.width/2,r.y+r.height/2,f.width/2,0,Math.PI*2);ctx.fill();}else ctx.fillRect(f.x,f.y,f.width,f.height);ctx.strokeStyle=bad.has(r.id)?'#ffb17f':'#8ad6e8';ctx.lineWidth=1;if(['dpad','face','custom'].includes(r.kind)){ctx.beginPath();ctx.arc(r.x+r.width/2,r.y+r.height/2,f.width/2,0,Math.PI*2);ctx.stroke();}else ctx.strokeRect(f.x,f.y,f.width,f.height);}ctx.setLineDash([]);}
+ if(view==='editor'){const chosen=all.filter(r=>r.id===selected||multi.has(r.id)).concat(screens(state).filter(r=>r.id===selected));for(const r of chosen){ctx.strokeStyle='#c4ec72';ctx.lineWidth=2;if(['dpad','face','custom'].includes(r.kind)){ctx.beginPath();ctx.arc(r.x+r.width/2,r.y+r.height/2,r.width/2+5,0,Math.PI*2);ctx.stroke();}else ctx.strokeRect(r.x-5,r.y-5,r.width+10,r.height+10);}}
+ if(view==='editor'&&guides.length){ctx.strokeStyle='#f5c86a';ctx.lineWidth=1;ctx.setLineDash([4,3]);for(const g of guides){ctx.beginPath();if(g.axis==='x'){ctx.moveTo(g.value,0);ctx.lineTo(g.value,H);}else{ctx.moveTo(0,g.value);ctx.lineTo(W,g.value);}ctx.stroke();}ctx.setLineDash([]);}
  requestAnimationFrame(draw);
 }
 
-let gameId=null,gameFile=null,busy=false,resumeAfterPanel=false,backgroundPaused=false;
-async function persistCurrent(){if(engine.loaded){await engine.save();}else if(engine.faulted&&gameId){const bytes=await engine.readSave();if(bytes.length)await dbPutMany([['save:'+gameId,bytes],['save-meta:'+gameId,{name:gameFile?.name,updatedAt:new Date().toISOString()}]]);}}
-function resumeIfAllowed(){if(!busy&&!backgroundPaused&&!document.hidden&&!editing&&!$('#gameDialog').open&&!document.body.classList.contains('panel'))engine.resume();}
-const engine=new NDSEngine({
- onSave:async(bytes,context)=>{const id=context?.saveId;if(!id)return;await dbPutMany([['save:'+id,bytes],['save-meta:'+id,{name:context.gameName,updatedAt:new Date().toISOString()}]]);$('#saveStatus').textContent='游戏存档已保存在此设备 · '+new Date().toLocaleTimeString();},
- onStatus:t=>{$('#gameStatus').textContent=t;},onError:t=>{$('#gameStatus').textContent=t;if(engine.faulted){release();$('#resumeGame').disabled=true;$('#gameStatus').textContent=t+'；请重新载入游戏，可先导出最近存档';}toast(t);},
- onFPS:n=>{if(Number.isFinite(n)){lastFPS=n;lastFPSTime=performance.now();}}
-});
-function openGame(){release();engine.pause();$('#gameDialog').showModal();$('#resumeGame').disabled=!engine.loaded;dataManager.refresh();}
-$('#gameOpen').onclick=()=>{if(document.body.classList.contains('panel'))$('#close').click();openGame();};
-$('#gameClose').onclick=()=>$('#gameDialog').close();
-$('#gameDialog').addEventListener('close',()=>{release();resumeIfAllowed();});
-$('#resumeGame').onclick=()=>{if(busy)return;backgroundPaused=false;$('#gameDialog').close();$('#focus').click();engine.sound();};
-$('#pauseGame').onclick=()=>{if(!engine.loaded){$('#close').click();openGame();return;}backgroundPaused=false;resumeAfterPanel=true;$('#close').click();engine.sound();};
-$('#hideBottom').onclick=()=>{remember();release();state.hideBottom=!state.hideBottom;if(state.hideBottom)state.swapped=false;updated();$('#hideBottom').textContent=state.hideBottom?'显示下屏':'隐藏下屏';};
-$('#mute').onchange=e=>{engine.setMuted(e.target.checked);if(!e.target.checked)engine.sound();};
-function downloadBytes(bytes,name,type='application/octet-stream'){const url=URL.createObjectURL(new Blob([bytes],{type})),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),15000);}
-function controlsBusy(value){busy=value;for(const id of ['chooseROM','recentROM','restoreSave','backupSave','resumeGame','gameClose','forgetROM','importAll','exportAll','updateApp'])$('#'+id).disabled=value;if(!value){$('#resumeGame').disabled=!engine.loaded;$('#restoreSave').disabled=!engine.loaded;}}
-$('#gameDialog').addEventListener('cancel',e=>{if(busy)e.preventDefault();});
-async function refreshRecent(){try{const entry=await dbGet('recent');$('#recentROM').disabled=!entry||busy;$('#recentROM').textContent=entry?'继续：'+entry.name:'尚未保留离线游戏';$('#romStatus').textContent=entry?'离线游戏已保留：'+entry.name:'导入时可选择把游戏保留在此设备';}catch{$('#romStatus').textContent='此浏览器无法使用本地游戏存储';}}
-async function loadGame(file,keep=true,saveOverride){
- if(busy)return;controlsBusy(true);release();engine.pause();$('#gameStatus').textContent='正在读取游戏…';
- try{
-  const id=await romIdentity(file,progress=>{$('#gameStatus').textContent='正在校验游戏… '+progress+'%';});
-  await persistCurrent();
-  engine.stop();await engine.saveWrites;
-  let save=saveOverride||await dbGet('save:'+id);
-  if(!save){const legacyId=await legacyRomIdentity(file),old=await dbGet('save:'+legacyId);if(old){save=old;await dbPutMany([['save:'+id,old],['save-meta:'+id,{name:file.name,migratedFrom:legacyId,updatedAt:new Date().toISOString()}]]);}}
-  gameId=id;gameFile=file;
-  await engine.load(file,save,{saveId:id,gameName:file.name});$('#gameTitle').textContent=file.name;
-  if(keep){try{await dbPut('recent',{name:file.name,file});navigator.storage?.persist?.().catch(()=>{});$('#romStatus').textContent='离线游戏已保留：'+file.name;}catch{$('#romStatus').textContent='游戏可运行，但本地空间不足，未保留离线副本';toast('未能保留游戏，请下次重新选择文件');}}
-  $('#gameStatus').textContent='已载入 · 游戏和存档仅在此设备处理';$('#resumeGame').disabled=false;
-  if(!document.hidden&&!backgroundPaused){$('#gameDialog').close();document.body.classList.remove('panel');deactivatePanel();editing=false;$('#move').setAttribute('aria-pressed','false');document.body.classList.add('focus');viewport.anchor();}else{$('#gameStatus').textContent='游戏已载入，回到前台后点击继续';}return true;
- }catch(e){$('#gameStatus').textContent=e.message;toast(e.message);$('#resumeGame').disabled=!engine.loaded;return false;}
- finally{controlsBusy(false);refreshRecent();resumeIfAllowed();}
+let view='library',selectedGame=null,gameId=null,gameFile=null,busy=false;
+let editorReturn='detail',pendingRotation=null,backgroundPaused=false;
+let currentSave=null,topGame=null,canRecoverSave=false;
+const pages={library:'#libraryPage',detail:'#detailPage',saves:'#savesPage',settings:'#settingsPage'};
+const pageTitles={library:'Web NDS',detail:'游戏详情',saves:'存档',settings:'设置'};
+
+function showView(next){
+ view=next;
+ for(const [name,selector]of Object.entries(pages))$(selector).hidden=name!==view;
+ const game=view==='game',editor=view==='editor';
+ $('#workspace').hidden=!game&&!editor;
+ $('#panel').hidden=!editor;
+ $('#appHeader').hidden=game||editor;
+ document.body.classList[game?'add':'remove']('focus');
+ document.body.classList[editor?'add':'remove']('panel');
+ $('#homeBack').hidden=view==='library';
+ $('#chooseROM').hidden=view!=='library';
+ $('#openSettings').hidden=view!=='library';
+ $('#pageTitle').textContent=pageTitles[view]||'';
+ if(!game&&!editor){window.scrollTo?.(0,0);$('#pageTitle').focus?.({preventScroll:true});}
 }
-$('#chooseROM').onclick=()=>{backgroundPaused=false;engine.sound();$('#romFile').click();};
-$('#romFile').onchange=e=>{const f=e.target.files[0];if(f){if(!document.hidden)backgroundPaused=false;loadGame(f,$('#keepROM').checked);}e.target.value='';};
-$('#recentROM').onclick=async()=>{backgroundPaused=false;engine.sound();try{const r=await dbGet('recent');if(r)await loadGame(new File([r.file],r.name),false);}catch{toast('无法读取本地游戏，请重新导入');}};
-$('#backupSave').onclick=async()=>{try{if(!gameId)throw Error('请先载入游戏');const b=await engine.readSave();if(!b.length)throw Error('尚无游戏存档，请先在游戏内保存');downloadBytes(b,gameFile.name.replace(/\.nds$/i,'')+'.dsv');toast('已导出游戏存档');}catch(e){toast(e.message);}};
-$('#restoreSave').onclick=()=>{if(!engine.loaded){toast('请先载入对应游戏');return;}$('#saveFile').click();};
-$('#saveFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{if(f.size<16||f.size>16777216)throw Error('存档尺寸不正确');const b=new Uint8Array(await f.arrayBuffer());const tail=new TextDecoder().decode(b.slice(-16));if(!tail.includes('DESMUME SAVE'))throw Error('请选择本站导出的 .dsv 存档');if(!confirm('将替换当前游戏的存档并重新载入。建议先导出旧存档。继续吗？'))return;if(await loadGame(gameFile,false,b)){await dbPut('save:'+gameId,b);toast('存档已导入，需在游戏菜单读取进度');}}catch(err){toast(err.message);}};
-$('#forgetROM').onclick=async()=>{if(!confirm('移除手机里保留的游戏文件？游戏存档和按键布局会保留。'))return;try{await dbDelete('recent');await refreshRecent();toast('离线游戏副本已移除');}catch{toast('移除失败，请重试');}};
-window.addEventListener('blur',()=>{backgroundPaused=true;flushLayout();if(engine.loaded){engine.pause();$('#gameStatus').textContent='已暂停，点击继续游戏';}});
-window.addEventListener('pagehide',()=>{backgroundPaused=true;flushLayout();release();engine.pause();});
-document.addEventListener('visibilitychange',()=>{if(document.hidden){backgroundPaused=true;flushLayout();release();engine.pause();}else if(engine.loaded){engine.sound();if(!$('#gameDialog').open)openGame();}});
-window.addEventListener('pageshow',()=>{if(engine.loaded&&!document.hidden&&!engine.muted)engine.sound();});
-board.addEventListener('pointerdown',()=>{if(engine.loaded&&!engine.muted&&!$('#gameDialog').open)engine.sound();if(engine.loaded&&!engine.running&&!editing&&!$('#gameDialog').open&&!document.body.classList.contains('panel')){backgroundPaused=false;resumeIfAllowed();}});
-const BUILD='0.0.1-pwa12';
+function refreshActions(){
+ const hasROM=selectedGame?.hasROM===true;
+ $('#panel').inert=busy;
+ for(const id of ['chooseROM','importEmpty','recentROM','openSettings','homeBack','open','defaultLayout','restoreOriginalLayout','restoreSave','updateApp','importAll','exportAll','pauseControls','pauseLibrary','pauseExport','close'])$('#'+id).disabled=busy;
+ $('#playGame').disabled=busy||!hasROM;
+ $('#detailRenderScale').disabled=busy||!hasROM;
+ $('#pauseRenderScale').disabled=busy||!engine.loaded;
+ $('#forgetROM').disabled=busy||!hasROM;
+ $('#resumeGame').disabled=busy||!engine.loaded;
+ $('#saveSnapshot').disabled=busy||!engine.loaded;
+ $('#readSave').disabled=busy;
+ $('#viewSaves').disabled=busy;
+ $('#launchSave').disabled=busy||!hasROM||!currentSave;
+ $('#backupSave').disabled=busy||!currentSave;
+ $('#recentROM').disabled=busy||!topGame;
+}
+async function runBusy(work,{propagate=false}={}){
+ if(busy)return;
+ busy=true;
+ refreshActions();
+ try{return await work();}
+ catch(error){if(propagate)throw error;toast(error?.name==='QuotaExceededError'?'本机空间不足，未能保存':error?.message||'操作失败，请重试');}
+ finally{busy=false;refreshActions();if(pendingRotation&&!isPortrait()&&!document.hidden)handleOrientation();}
+}
+const gameName=game=>game?.name?.replace(/\.nds$/i,'')||'NDS 游戏';
+function renderCover(target,game){
+ target.replaceChildren();
+ target.dataset.tint=String(parseInt(game.id.slice(7,9),16)%4);
+ if(game.icon?.length===4096){
+  const icon=document.createElement('canvas');
+  icon.width=32;
+  icon.height=32;
+  icon.setAttribute('aria-hidden','true');
+  const context=icon.getContext('2d');
+  const pixels=context.createImageData(32,32);
+  pixels.data.set(game.icon);
+  context.putImageData(pixels,0,0);
+  target.append(icon);
+ }else target.textContent=Array.from(gameName(game)).slice(0,2).join('');
+}
+async function refreshLibrary(){
+ const available=(await listGames()).filter(game=>game.hasROM);
+ topGame=available.find(game=>game.lastPlayed)||null;
+ $('#recentCard').hidden=!topGame;
+ if(topGame){
+  $('#recentTitle').textContent=gameName(topGame);
+  renderCover($('#recentCover'),topGame);
+ }
+ $('#libraryEmpty').hidden=available.length>0;
+ const grid=$('#gameGrid');
+ grid.replaceChildren();
+ for(const game of available){
+  const card=document.createElement('button');
+  card.type='button';
+  card.className='game-card';
+  card.dataset.gameId=game.id;
+  const cover=document.createElement('span'),title=document.createElement('span');
+  cover.className='game-cover';
+  cover.setAttribute('aria-hidden','true');
+  renderCover(cover,game);
+  title.className='game-card-title';
+  title.textContent=gameName(game);
+  card.append(cover,title);
+  card.onclick=()=>{if(!busy)openDetail(game);};
+  grid.append(card);
+ }
+ refreshActions();
+}
+function openDetail(game){
+ selectedGame=game;
+ currentSave=null;
+ $('#detailTitle').textContent=gameName(game);
+ $('#forgetROM').hidden=!game.hasROM;
+ renderCover($('#detailCover'),game);
+ showView('detail');
+ syncRenderScale();
+ refreshActions();
+}
+function syncRenderScale(){
+ const value=String(selectedGame?.renderScale??1);
+ $('#detailRenderScale').value=value;
+ $('#pauseRenderScale').value=value;
+}
+function changeRenderScale(e){
+ if(busy||!selectedGame){syncRenderScale();return;}
+ const scale=Number(e.target.value);
+ return runBusy(async()=>{
+  try{selectedGame=await putGameRenderScale(selectedGame.id,scale);}
+  finally{syncRenderScale();}
+ });
+}
+$('#detailRenderScale').onchange=changeRenderScale;
+$('#pauseRenderScale').onchange=changeRenderScale;
+async function initializeLibrary(){
+ defaultLayout=clone(state);
+ $('#libraryStatus').textContent='正在打开游戏库…';
+ try{
+  const stored=await getDefaultLayout();
+  if(stored)defaultLayout=validState(stored);
+  useLayout(defaultLayout,null);
+  await migrateLibrary(defaultLayout);
+  $('#libraryStatus').textContent='';
+ }catch(error){$('#libraryStatus').textContent='旧游戏迁移未完成：'+error.message;}
+ try{
+  await refreshLibrary();
+ }catch(error){$('#libraryStatus').textContent='游戏库暂不可用：'+error.message;}
+ refreshOriginalLayoutAction();
+ if(layoutNotice)toast(layoutNotice);
+}
+
+let backgroundSaveWarning='';
+async function persistCurrent({pause=false,captureState=false}={}){
+ try{
+  if(engine.loaded)await (pause?engine.pause({persist:true,captureState}):engine.save({captureState}));
+  else if(engine.faulted&&gameId){
+   const bytes=await engine.readSave();
+   if(bytes.length)await writeGameSave(gameId,gameFile?.name,bytes);
+  }
+  canRecoverSave=false;
+ }catch(error){
+  canRecoverSave=true;
+  $('#pauseExport').hidden=false;
+  throw error;
+ }
+}
+function writeGameSave(id,name,bytes,discardSnapshot=false){
+ return dbPutMany([
+  ['save:'+id,bytes],
+  ['save-meta:'+id,{name,updatedAt:new Date().toISOString()}]
+ ],discardSnapshot?[snapshotKey(id)]:[]);
+}
+const engine=new NDSEngine({
+ onSave:async(bytes,context,snapshot,batteryChanged)=>{
+  if(!context?.saveId)return;
+  if(bytes.length)await writeGameSave(context.saveId,context.gameName,bytes,batteryChanged);
+  if(snapshot?.length)await putGameSnapshot(context.saveId,snapshot);
+ },
+ onStatus:message=>toast(message),
+ onError:message=>{
+  canRecoverSave=true;
+  $('#pauseExport').hidden=false;
+  if(engine.faulted){
+   release();
+   if(view==='game')openPause();
+   refreshActions();
+  }
+  toast(message);
+ }
+});
+let muted=false;
+try{muted=localStorage.getItem('web-nds-mute')==='true';}catch{}
+function setMute(value){
+ muted=value;
+ engine.setMuted(value);
+ $('#mute').checked=value;
+ $('#pauseMute').textContent=value?'取消静音':'静音';
+ $('#pauseMute').setAttribute('aria-pressed',String(value));
+ try{localStorage.setItem('web-nds-mute',String(value));}catch{}
+}
+setMute(muted);
+$('#mute').onchange=e=>{setMute(e.target.checked);if(!muted&&engine.loaded)engine.sound();};
+$('#pauseMute').onclick=()=>{setMute(!muted);if(!muted)engine.sound();};
+
+function resumeGame(){
+ if(view!=='game'||!engine.loaded||engine.running||isPortrait()||document.hidden||backgroundPaused)return;
+ if($('#gameDialog').open||$('#rotateDialog').open)return;
+ engine.resume(selectedGame?.renderScale);
+}
+function openPause(){
+ if(view!=='game'||$('#rotateDialog').open)return;
+ release();
+ if(engine.running)engine.pause();
+ $('#gameTitle').textContent=gameName({name:gameFile?.name});
+ $('#gameStatus').textContent=engine.faulted?'游戏已停止，请返回游戏库重新打开':backgroundSaveWarning;
+ syncRenderScale();
+ $('#pauseExport').hidden=!canRecoverSave;
+ if(!$('#gameDialog').open)$('#gameDialog').showModal();
+ refreshActions();
+}
+function closePause(){if($('#gameDialog').open)$('#gameDialog').close();}
+$('#resumeGame').onclick=()=>{
+ if(busy||!engine.loaded)return;
+ backgroundPaused=false;
+ closePause();
+ if(isPortrait())queueRotation({kind:'return-game'});
+ else resumeGame();
+};
+$('#gameDialog').addEventListener('cancel',e=>{e.preventDefault();if(!busy)$('#resumeGame').click();});
+$('#pauseControls').onclick=()=>{
+ if(!busy&&selectedGame?.id===gameId)return requestEditor(selectedGame,'game');
+};
+$('#saveSnapshot').onclick=()=>runBusy(async()=>{
+ if(!engine.loaded)return;
+ await persistCurrent({captureState:true});
+ backgroundSaveWarning='';
+ toast('快照已保存');
+});
+async function returnToLibrary(){
+ return runBusy(async()=>{
+  release();
+  engine.pause();
+  if(!await flushLayout())throw Error('请先保存布局');
+  await persistCurrent({captureState:true});
+  await engine.saveWrites;
+  await refreshLibrary();
+  closePause();
+  showView('library');
+ });
+}
+$('#pauseLibrary').onclick=returnToLibrary;
+$('#pauseExport').onclick=()=>runBusy(async()=>{
+ const bytes=await engine.readSave();
+ if(!bytes.length)throw Error('尚无游戏内存档');
+ downloadBytes(bytes,gameName({name:gameFile?.name})+'.dsv');
+ toast('已导出存档');
+});
+
+function queueRotation(action){
+ pendingRotation=action;
+ if(!$('#rotateDialog').open)$('#rotateDialog').showModal();
+}
+function clearRotation(){
+ const action=pendingRotation;
+ pendingRotation=null;
+ if($('#rotateDialog').open)$('#rotateDialog').close();
+ return action;
+}
+function cancelRotation(){
+ const action=clearRotation();
+ if(!action)return;
+ if(action.kind==='return-game'){
+  void returnToLibrary().then(()=>{if(view==='game')openPause();});
+ }else if(action.kind==='return-editor'){
+  void finishEditor({resume:false});
+ }
+}
+$('#cancelRotate').onclick=cancelRotation;
+$('#rotateDialog').addEventListener('cancel',e=>{e.preventDefault();cancelRotation();});
+function handleOrientation(){
+ if(isPortrait()){
+  if(view==='game'&&engine.running){
+   release();
+   engine.pause();
+   queueRotation({kind:'return-game'});
+  }else if(view==='editor'&&!pendingRotation){
+   release();
+   queueRotation({kind:'return-editor'});
+  }
+  return;
+ }
+ if(!orientationSettled||!pendingRotation||busy||document.hidden)return;
+ const action=clearRotation();
+ if(action.kind==='play')void beginPlay(action.game,action.restart);
+ else if(action.kind==='editor')void beginEditor(action.game,action.origin);
+ else if(action.kind==='return-game'){
+  if(backgroundPaused)openPause();
+  else resumeGame();
+ }
+}
+portraitQuery?.addEventListener?.('change',()=>{
+ orientationSettled=false;
+ if(isPortrait())handleOrientation();
+ viewport.anchor();
+});
+
+function requestPlay(game,restart=false){
+ if(busy||!game?.hasROM)return;
+ backgroundPaused=false;
+ backgroundSaveWarning='';
+ engine.sound();
+ if(isPortrait()){queueRotation({kind:'play',game,restart});return;}
+ return beginPlay(game,restart);
+}
+async function beginPlay(game,restart){
+ return runBusy(async()=>{
+  await libraryReady;
+  if(isPortrait()){queueRotation({kind:'play',game,restart});return;}
+  if(!await flushLayout())throw Error('请先保存布局');
+  const [profile,metadata]=await Promise.all([getGameLayout(game.id),getGame(game.id)]);
+  if(gameId!==game.id||!engine.loaded||restart){
+   const file=await getGameFile(game.id);
+   if(!file)throw Error('找不到游戏文件，请重新导入');
+   release();
+   engine.pause();
+   await persistCurrent();
+   const [save,snapshot]=await Promise.all([getGameSave(game.id),restart?undefined:getGameSnapshot(game.id)]);
+   if(isPortrait()){queueRotation({kind:'play',game,restart});return;}
+   engine.stop();
+   await engine.saveWrites;
+   gameId=game.id;
+   gameFile=file;
+   const context={saveId:gameId,gameName:game.name,renderScale:metadata?.renderScale};
+   try{await engine.load(file,save,context,snapshot);}
+   catch(error){
+    if(error.code!=='SNAPSHOT_INVALID')throw error;
+    await engine.load(file,save,context);
+    toast(save?.length?'快照无法读取，已载入游戏内存档':'快照无法读取，已从游戏开头载入');
+   }
+  }
+  useLayout(profile||defaultLayout,game.id);
+  selectedGame=metadata||game;
+  closePause();
+  showView('game');
+  viewport.anchor();
+  if(document.hidden||backgroundPaused){
+   if(!document.hidden)openPause();
+  }else if(isPortrait())queueRotation({kind:'return-game'});
+  else resumeGame();
+  try{await markPlayed(game.id);}catch{toast('最近游玩记录未能保存');}
+ });
+}
+$('#playGame').onclick=()=>requestPlay(selectedGame);
+$('#recentROM').onclick=()=>requestPlay(topGame);
+$('#launchSave').onclick=()=>requestPlay(selectedGame,true);
+
+function requestEditor(game,origin){
+ if(busy)return;
+ if(isPortrait()){queueRotation({kind:'editor',game,origin});return;}
+ return beginEditor(game,origin);
+}
+async function beginEditor(game,origin){
+ await runBusy(async()=>{
+  await libraryReady;
+  if(isPortrait()){queueRotation({kind:'editor',game,origin});return;}
+  if(!await flushLayout())throw Error('请先保存布局');
+  const profile=game?await getGameLayout(game.id)||defaultLayout:defaultLayout;
+  if(engine.running)engine.pause();
+  release();
+  useLayout(profile,game?.id||null);
+  editorReturn=origin;
+  closePause();
+  $('#editorTitle').textContent=game?gameName(game)+' · 按键设置':'默认按键布局';
+  showView('editor');
+  if(isPortrait())handleOrientation();
+ });
+ if(view==='editor'&&!pendingRotation)$('#close').focus?.({preventScroll:true});
+}
+async function finishEditor({resume=true}={}){
+ return runBusy(async()=>{
+  if(!await flushLayout())return;
+  multiMode=false;
+  release();
+  if(editorReturn==='game'&&engine.loaded&&resume){
+   showView('game');
+   viewport.anchor();
+   if(isPortrait())queueRotation({kind:'return-game'});
+   else if(backgroundPaused)openPause();
+   else resumeGame();
+  }else if(editorReturn==='settings')showView('settings');
+  else if(selectedGame)openDetail(selectedGame);
+  else showView('library');
+ });
+}
+
+$('#homeBack').onclick=()=>{
+ if(busy)return;
+ if(view==='saves'&&selectedGame)openDetail(selectedGame);
+ else void runBusy(async()=>{await refreshLibrary();showView('library');});
+};
+$('#openSettings').onclick=()=>{
+ if(busy)return;
+ showView('settings');
+ refreshOriginalLayoutAction();
+ void dataManager.refresh();
+};
+function originalLayout(){
+ const originalKey=STORAGE.replace(/^beta-/,'');
+ if(originalKey===STORAGE)return null;
+ try{
+  const layout=readLegacyLayout(JSON.parse(localStorage.getItem(originalKey)));
+  return JSON.stringify(layout)===JSON.stringify(defaultLayout)?null:layout;
+ }catch{return null;}
+}
+function refreshOriginalLayoutAction(){
+ $('#restoreOriginalLayout').hidden=!originalLayout();
+}
+$('#restoreOriginalLayout').onclick=()=>runBusy(async()=>{
+ await libraryReady;
+ const layout=originalLayout();
+ if(!layout||!confirm('用正式版布局替换测试版的新游戏默认布局？'))return;
+ if(!await flushLayout())throw Error('请先保存当前布局');
+ await putDefaultLayout(layout);
+ defaultLayout=layout;
+ useLayout(layout,null);
+ refreshOriginalLayoutAction();
+ toast('已导入正式版布局');
+});
+$('#chooseROM').onclick=()=>{if(!busy)$('#romFile').click();};
+$('#importEmpty').onclick=$('#chooseROM').onclick;
+$('#romFile').onchange=e=>{
+ const file=e.target.files[0];
+ e.target.value='';
+ if(!file)return;
+ return runBusy(async()=>{
+  await libraryReady;
+  $('#libraryStatus').textContent='正在导入…';
+  try{
+   const game=await importGame(file,defaultLayout,percent=>{$('#libraryStatus').textContent='正在导入 · '+percent+'%';});
+   await refreshLibrary();
+   openDetail(game);
+   navigator.storage?.persist?.().catch(()=>{});
+  }finally{$('#libraryStatus').textContent='';}
+ });
+};
+$('#forgetROM').onclick=()=>{
+ const game=selectedGame;
+ if(busy||!game?.hasROM||!confirm('移除「'+gameName(game)+'」的游戏文件？存档和按键设置会保留。'))return;
+ return runBusy(async()=>{
+  if(gameId===game.id){
+   engine.pause();
+   await persistCurrent();
+   engine.stop();
+   await engine.saveWrites;
+   gameId=null;
+   gameFile=null;
+  }
+  await removeGameROM(game.id);
+  await refreshLibrary();
+  showView('library');
+  toast('已移除游戏');
+ });
+};
+
+function downloadBytes(bytes,name,type='application/octet-stream'){
+ const url=URL.createObjectURL(new Blob([bytes],{type})),a=document.createElement('a');
+ a.href=url;
+ a.download=name;
+ document.body.append(a);
+ a.click();
+ a.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),15000);
+}
+async function refreshSaves(game,mode){
+ currentSave=await getGameSave(game.id);
+ const metadata=currentSave?.length?await dbGet('save-meta:'+game.id):null;
+ const lines=[];
+ if(currentSave?.length){
+  if(metadata?.updatedAt){
+   const updated=new Date(metadata.updatedAt);
+   if(Number.isFinite(updated.getTime()))lines.push(updated.toLocaleString('zh-CN',{hour12:false}));
+  }
+  lines.push((currentSave.length/1024).toFixed(1)+' KB');
+ }else lines.push('尚无游戏内存档');
+ $('#saveStatus').textContent=lines.join(' · ');
+ $('#saveGameTitle').textContent=gameName(game);
+ $('#backupSave').hidden=mode==='read';
+ $('#launchSave').hidden=!currentSave?.length||!game.hasROM;
+ $('#pageTitle').textContent=mode==='read'?'读取存档':'查看存档';
+ refreshActions();
+}
+let savesMode='view',restoreTarget=null;
+function openSaves(mode){
+ if(busy||!selectedGame)return;
+ savesMode=mode;
+ const game=selectedGame;
+ showView('saves');
+ $('#saveStatus').textContent='正在读取…';
+ return runBusy(()=>refreshSaves(game,mode));
+}
+$('#readSave').onclick=()=>openSaves('read');
+$('#viewSaves').onclick=()=>openSaves('view');
+$('#backupSave').onclick=()=>{
+ if(currentSave&&selectedGame)downloadBytes(currentSave,gameName(selectedGame)+'.dsv');
+};
+$('#restoreSave').onclick=()=>{
+ if(busy||!selectedGame)return;
+ restoreTarget=selectedGame;
+ $('#saveFile').click();
+};
+$('#saveFile').onchange=e=>{
+ const file=e.target.files[0],game=restoreTarget;
+ e.target.value='';
+ restoreTarget=null;
+ if(!file||!game)return;
+ return runBusy(async()=>{
+  const bytes=await readDSV(file);
+  if(!confirm('将存档导入「'+gameName(game)+'」，替换当前游戏内存档。继续吗？'))return;
+  if(gameId===game.id){
+   release();
+   engine.pause();
+   await persistCurrent();
+   engine.stop();
+   await engine.saveWrites;
+   gameId=null;
+   gameFile=null;
+  }
+  await writeGameSave(game.id,game.name,bytes,true);
+  if(view==='saves'&&selectedGame?.id===game.id)await refreshSaves(game,savesMode);
+  toast('存档已导入');
+ });
+};
+async function readDSV(file){
+ if(file.size<=40||file.size>16777216)throw Error('存档尺寸不正确');
+ const buffer=await file.arrayBuffer(),footer=new DataView(buffer,buffer.byteLength-40);
+ const cookie=new TextDecoder().decode(new Uint8Array(buffer,buffer.byteLength-16));
+ const written=footer.getUint32(0,true),padded=footer.getUint32(4,true);
+ if(cookie!=='|-DESMUME SAVE-|'||footer.getUint32(20,true)!==0||!written||written>padded||padded>buffer.byteLength-40){
+  throw Error('请选择有效的 DeSmuME .dsv 存档');
+ }
+ return new Uint8Array(buffer);
+}
+
+function pauseInBackground(){
+ const shouldSave=!backgroundPaused&&engine.loaded&&(view==='game'||view==='editor'&&editorReturn==='game');
+ backgroundPaused=true;
+ clearTouchPress();
+ release();
+ if(shouldSave){
+  backgroundSaveWarning='';
+  void persistCurrent({pause:true,captureState:true}).catch(()=>{
+   backgroundSaveWarning='最新快照未能保存';
+   if(!engine.faulted)$('#gameStatus').textContent=backgroundSaveWarning;
+  });
+ }else if(engine.running)engine.pause();
+ void flushLayout();
+}
+window.addEventListener('pagehide',pauseInBackground);
+function returnFromBackground(){
+ if(document.hidden)return;
+ if(view==='game'&&engine.loaded&&backgroundPaused){
+  if(!isPortrait()){
+   clearRotation();
+   openPause();
+  }else{
+   queueRotation({kind:'return-game'});
+  }
+ }else handleOrientation();
+}
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden)pauseInBackground();
+ else returnFromBackground();
+});
+window.addEventListener('pageshow',e=>{if(e.persisted)returnFromBackground();});
+const BUILD='0.0.1-pwa21';
 let swRegistration,allowUpdateReload=false;
 function askWorker(worker,message){return new Promise((resolve,reject)=>{if(!worker){reject(Error('离线服务尚未准备好'));return;}const channel=new MessageChannel(),timer=setTimeout(()=>{channel.port1.close();reject(Error('离线服务响应超时'));},30000);channel.port1.onmessage=({data})=>{clearTimeout(timer);channel.port1.close();resolve(data);};worker.postMessage(message,[channel.port2]);});}
 async function registration(){if(!('serviceWorker' in navigator))throw Error('此浏览器不支持离线缓存');return swRegistration||=await navigator.serviceWorker.register('sw.js',{updateViaCache:'none'});}
-async function offlineStatus(){try{$('#offlineStatus').textContent='正在核验离线文件…';const reg=await registration();await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(Error('首次离线缓存未完成')),25000))]);const result=await askWorker(reg.active||navigator.serviceWorker.controller,{type:'status',repair:navigator.onLine===true});$('#offlineStatus').textContent=result.ready?'离线文件校验通过 · '+result.version:'缓存不完整或损坏，请联网后重新检查';}catch(e){$('#offlineStatus').textContent=e.message;}}
+async function activeWorker(reg){
+ // A parent service worker can already be ready while this app is installing.
+ const deadline=Date.now()+25000;
+ while(reg.active?.state!=='activated'){
+  if(Date.now()>=deadline)throw Error('首次离线缓存未完成');
+  await new Promise(resolve=>setTimeout(resolve,100));
+ }
+ return reg.active;
+}
+async function checkAppFiles(report=false){
+ const status=$('#offlineStatus');
+ if(report)status.textContent='正在检查应用文件…';
+ let message='';
+ try{
+  const worker=await activeWorker(await registration());
+  const result=await askWorker(worker,{type:'status',repair:navigator.onLine===true});
+  if(!result.ready)message='缓存不完整或损坏，请联网后重新检查';
+  else if(report)message='应用文件校验通过';
+ }catch(error){message=error.message;}
+ if(report||!status.textContent)status.textContent=message;
+}
 async function waitForUpdate(reg){if(reg.waiting)return reg.waiting;await reg.update();if(reg.waiting)return reg.waiting;if(!reg.installing)return null;const installing=reg.installing;return await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('新版下载超时，请保持联网后重试')),60000);const done=()=>{if(installing.state==='installed'){clearTimeout(timer);resolve(reg.waiting);}else if(installing.state==='redundant'){clearTimeout(timer);reject(Error('新版校验失败，请稍后重试'));}};installing.addEventListener('statechange',done);done();});}
 navigator.serviceWorker?.addEventListener?.('controllerchange',()=>{if(allowUpdateReload){allowUpdateReload=false;location.reload();}});
-$('#checkOffline').onclick=offlineStatus;
-$('#updateApp').onclick=async()=>{if(busy)return;controlsBusy(true);try{if(!flushLayout())throw Error('布局尚未保存，请先导出布局');engine.pause();await persistCurrent();const reg=await registration(),waiting=await waitForUpdate(reg);if(!waiting){const current=await askWorker(reg.active||navigator.serviceWorker.controller,{type:'status',repair:navigator.onLine===true});if(current.ready&&current.version!==BUILD){location.reload();return;}toast('当前已是最新版本 · '+BUILD);return;}const check=await askWorker(waiting,{type:'status',repair:true});if(!check.ready)throw Error('新版离线文件未通过校验，请重试');if(!flushLayout())throw Error('布局尚未保存');await persistCurrent();allowUpdateReload=true;const result=await askWorker(waiting,{type:'ACTIVATE'});if(!result.ready){allowUpdateReload=false;throw Error('更新校验失败，已保留当前版本');}}catch(e){allowUpdateReload=false;toast('更新未执行：'+e.message+'；可先导出存档');}finally{if(!allowUpdateReload){controlsBusy(false);refreshRecent();}}};
-const dataManager=installDataManager({$,getLayout:()=>clone(state),validateLayout:validState,getRecovery:()=>layoutRecovery,canImport:()=>!busy,readCurrent:async()=>{if(!gameId)return null;engine.pause();return {id:gameId,name:gameFile?.name,bytes:await engine.readSave()};},download:downloadBytes,notify:toast,applyLayout:async(layout,entries)=>{if(busy)throw Error('请等待当前操作完成');controlsBusy(true);try{engine.pause();await persistCurrent();engine.stop();await engine.saveWrites;await dbPutMany(entries);gameId=null;gameFile=null;$('#resumeGame').disabled=true;remember();state=layout;updated();syncControls();if(!flushLayout())throw Error('存档已导入，但布局无法写入，请导出备份');}finally{controlsBusy(false);refreshRecent();}}});
-
-$('#hideBottom').textContent=state.hideBottom?'显示下屏':'隐藏下屏';
+$('#checkOffline').onclick=()=>checkAppFiles(true);
+$('#updateApp').onclick=()=>runBusy(async()=>{
+ if(!await flushLayout())throw Error('布局尚未保存，请先导出布局');
+ engine.pause();
+ await persistCurrent();
+ const reg=await registration(),waiting=await waitForUpdate(reg);
+ if(!waiting){
+  const current=await askWorker(await activeWorker(reg),{type:'status',repair:navigator.onLine===true});
+  if(current.ready&&current.version!==BUILD){location.reload();return;}
+  toast('已是最新版本 · '+BUILD);
+  return;
+ }
+ const check=await askWorker(waiting,{type:'status',repair:true});
+ if(!check.ready)throw Error('新版离线文件未通过校验，请重试');
+ await persistCurrent();
+ allowUpdateReload=true;
+ try{
+  const result=await askWorker(waiting,{type:'ACTIVATE'});
+  if(!result.ready)throw Error('更新校验失败，已保留当前版本');
+ }catch(error){allowUpdateReload=false;throw error;}
+});
+const dataManager=installDataManager({
+ $,getLayout:()=>defaultLayout,validateLayout:validState,getRecovery:()=>layoutRecovery,
+ canImport:()=>!busy,
+ readCurrent:async()=>{
+  if(!await flushLayout())throw Error('布局未保存，请重试');
+  if(!gameId)return null;
+  engine.pause();
+  return {id:gameId,name:gameFile?.name,bytes:await engine.readSave()};
+ },
+ download:downloadBytes,notify:toast,
+ applyLayout:async(layout,entries)=>{
+  if(busy)throw Error('请等待当前操作完成');
+  await runBusy(async()=>{
+   if(!await flushLayout())throw Error('布局未保存，请重试');
+   engine.pause();
+   await persistCurrent();
+   engine.stop();
+   await engine.saveWrites;
+   gameId=null;
+   gameFile=null;
+   const replacedStates=entries.filter(([key])=>key.startsWith('save:')).map(([key])=>snapshotKey(key.slice(5)));
+   await dbPutMany(entries,replacedStates);
+   defaultLayout=validState(layout);
+   useLayout(defaultLayout,null);
+  },{propagate:true});
+ }
+});
+refreshScreenButtons();
 
 function drawCustomLabel(r,color='#102a35'){const cx=r.x+r.width/2,cy=r.y+r.height/2;if(r.customLabel){text(r.customLabel,cx,cy,Math.min(16,r.width/Math.max(3,r.customLabel.length*.65)),color,undefined,700);return;}const labels=r.inputs.map(k=>k.toUpperCase());if(labels.length===3){text(labels.slice(0,2).join('+'),cx,cy-r.height*.15,r.width*.18,color,undefined,700);text(labels[2],cx,cy+r.height*.18,r.width*.28,color,undefined,700);}else if(labels.length<=2){text(labels.join('+')||'未设置',cx,cy,labels.length?Math.min(18,r.width/(labels.join('+').length*.65)):12,color,undefined,700);}else{text('组合',cx,cy-6,12,color,undefined,700);text(labels.length+' 键',cx,cy+10,11,color);}}
 function syncSelection(){$('#selectionCount').textContent='已选 '+multi.size+' 个按键';$('#multiSelect').setAttribute('aria-pressed',multiMode);for(const el of document.querySelectorAll('[data-select-control]'))el.checked=multi.has(el.dataset.selectControl);}
 function syncEditor(){
+ $('#stickMode').value=state.stickMode;
  $('#gridEnabled').checked=state.editor.grid;$('#snapEnabled').checked=state.editor.snap;$('#gridStep').value=state.editor.gridSize;
  const editable=isCircle(selected);$('#customEditor').hidden=!editable;
+ $('#holdToggle').checked=editable&&getObject().holdToggle===true;
  if(editable){const b=getObject();$('#controlColor').value=b.color||(isCustom(selected)?(selected==='comboA'?'lime':'blue'):'dark');$('#customName').value=b.customLabel||'';$('#combinationReadout').textContent=(b.inputs||[b.id]).length?'同时按住：'+(b.inputs||[b.id]).map(k=>k.toUpperCase()).join(' + '):'尚未设置，游戏中不会触发输入';for(const box of document.querySelectorAll('[data-combo-input]'))box.checked=(b.inputs||[b.id]).includes(box.dataset.comboInput);}
  $('#deleteControl').disabled=!isCircle(selected);syncSelection();
 }
 for(const [id,key]of [['gridEnabled','grid'],['snapEnabled','snap']])$('#'+id).onchange=e=>{remember();state.editor[key]=e.target.checked;save();};
 $('#gridStep').onchange=e=>{remember();state.editor.gridSize=Math.max(4,Math.min(32,Number(e.target.value)||8));save();};
 $('#controlColor').onchange=e=>{if(!isCircle(selected)||!['dark','lime','blue'].includes(e.target.value))return;remember();getObject().color=e.target.value;updated();syncEditor();};
+$('#holdToggle').onchange=e=>{
+ if(!isCircle(selected))return;
+ remember();
+ const button=getObject();
+ if(e.target.checked)button.holdToggle=true;
+ else delete button.holdToggle;
+ updated();
+};
 $('#customName').onchange=e=>{if(!isCircle(selected))return;remember();getObject().customLabel=e.target.value.trim().slice(0,8);updated();refreshControlList();$('#selected').value=selected;syncEditor();};
 for(const box of document.querySelectorAll('[data-combo-input]'))box.onchange=()=>{if(!isCircle(selected))return;remember();const b=getObject();b.inputs=ASSIGNABLE.filter(k=>document.querySelector('[data-combo-input="'+k+'"]').checked);b.label=b.inputs.map(k=>k.toUpperCase()).join(' + ')||'未设置';updated();refreshControlList();$('#selected').value=selected;syncEditor();};
-$('#multiSelect').onclick=()=>{multiMode=!multiMode;if(multiMode){editing=true;release();engine.pause();syncEditMode();}syncSelection();};
+$('#multiSelect').onclick=()=>{multiMode=!multiMode;release();syncSelection();};
 for(const box of document.querySelectorAll('[data-select-control]'))box.onchange=()=>{if(box.checked)multi.add(box.dataset.selectControl);else multi.delete(box.dataset.selectControl);syncSelection();};
 $('#selectEight').onclick=()=>{multi=new Set(rects(state).filter(r=>isCircle(r.id)).map(r=>r.id));syncSelection();};
 $('#clearSelection').onclick=()=>{multi.clear();syncSelection();};
 for(const button of document.querySelectorAll('[data-align]'))button.onclick=()=>{try{const draft=clone(state);alignControls(draft,[...multi],button.dataset.align);remember();state=draft;updated();syncControls();}catch(e){toast(e.message);}};
 $('#eightRows').onclick=()=>{try{const draft=clone(state);arrangeEight(draft);remember();state=draft;updated();syncControls();toast('圆键已排列，可撤销');}catch(e){toast(e.message);}};
-$('#editPositions').onclick=()=>{editing=!editing;multiMode=false;release();engine.pause();syncEditMode();syncSelection();};
-
-
 function refreshControlList(){
  const list=$('#selected');list.replaceChildren();
  for(const r of [...rects(state),...screens({...state,hideBottom:false})]){const o=document.createElement('option');o.value=r.id;o.textContent=r.customLabel||r.label||names[r.id]||r.id;list.append(o);}
@@ -219,5 +1031,10 @@ function refreshControlList(){
 $('#addControl').onclick=()=>{if(state.buttons.filter(b=>isCustom(b.id)).length>=32){toast('最多 32 个自定义键');return;}try{let n=5;while(state.buttons.some(b=>b.id==='custom'+n))n++;const size=state.circleSize,id='custom'+n;const frame={id,kind:'custom',width:size,height:size,padding:4,x:W-size-16,y:H-size-16};const position=findFreePosition(state,frame);remember();state.buttons.push({id,label:'未设置',customLabel:'',inputs:[],...position,width:size,height:size,padding:4,opacity:state.controlsOpacity});selected=id;updated();syncControls();toast('已新增圆键，请设置名称、输入组合和位置');}catch(e){toast(e.message);}};
 $('#deleteControl').onclick=()=>{if(!isCircle(selected))return;remember();state.faces=state.faces.filter(b=>b.id!==selected);state.buttons=state.buttons.filter(b=>b.id!==selected);controlLayers.delete(selected);multi.delete(selected);selected='dpad';updated();syncControls();toast('已删除，可撤销恢复');};
 
-document.addEventListener('keydown',e=>{if(e.key!=='Tab'||!document.body.classList.contains('panel')||!window.matchMedia?.('(orientation:portrait)').matches)return;const controls=[...($('#panel').querySelectorAll?.('button:not([disabled]),input,select,textarea')||[])].filter(el=>!el.hidden&&el.getClientRects?.().length);if(!controls.length)return;const first=controls[0],last=controls.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}});
-syncControls();$('#undo').disabled=!history.length;requestAnimationFrame(draw);refreshRecent();offlineStatus();if(layoutNotice)toast(layoutNotice);
+syncControls();
+$('#undo').disabled=true;
+showView('library');
+appReady=true;
+requestAnimationFrame(draw);
+const libraryReady=initializeLibrary();
+checkAppFiles();

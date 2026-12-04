@@ -1,6 +1,6 @@
-const VERSION='0.0.1-pwa12';
+const VERSION='0.0.1-pwa21';
 // Updated by scripts/build-assets.py after all runtime files are finalized.
-const MANIFEST_HASH='f7f099d06a729bb4b962ee47a0daccd86d2c967ef8e62b7d9715d8546b0a0d05';
+const MANIFEST_HASH='7b2f9949252efee8ea6e9d0289092ab8d17beab013a1f422cf76e5693909cbdd';
 const SCOPE=new URL(self.registration.scope);
 const CACHE='web-nds:'+SCOPE.pathname+':'+VERSION;
 const MANIFEST_URL=new URL('assets-manifest.json?v='+VERSION,SCOPE).href;
@@ -57,7 +57,7 @@ async function assetResponse(entry){
  if(await checked(response,entry.sha256,entry.bytes))return response;
  if(response)await cache.delete(url);
  try{response=await fetchFresh(url);if(await checked(response,entry.sha256,entry.bytes)){await cache.put(url,response.clone());return response;}}catch{}
- return new Response('离线文件缺失或校验失败，请联网后检查离线文件。',{status:503,headers:{'Content-Type':'text/plain;charset=utf-8'}});
+ return new Response('应用文件缺失或校验失败，请联网后检查应用文件。',{status:503,headers:{'Content-Type':'text/plain;charset=utf-8'}});
 }
 self.addEventListener('fetch',event=>{
  const request=event.request,url=new URL(request.url);

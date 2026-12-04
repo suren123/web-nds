@@ -1,4 +1,4 @@
-import {W,H,rects,expanded,overlap,clone,CUSTOM_IDS,contains,hit,screens} from './layout.mjs?v=0.0.1-pwa12';
+import {W,H,rects,expanded,overlap,clone,CUSTOM_IDS,contains,hit,screens} from './layout.mjs?v=0.0.1-pwa21';
 export const circleControls=s=>rects(s).filter(r=>r.kind==='face'||r.kind==='custom');
 export const objectFor=(s,id)=>id==='dpad'?s.dpad:s.faces.find(r=>r.id===id)||s.buttons.find(r=>r.id===id)||s.screens[id];
 export function geometry(s,id){return rects(s).find(r=>r.id===id)||{id,...s.screens[id],height:s.screens[id].width*.75};}
@@ -26,9 +26,10 @@ export function placeAddedControls(s){
 // Used only in layout editing: an explicitly selected overlapping control stays
 // draggable without altering normal gameplay's nearest-target hit testing.
 export function hitForEdit(s,p,selectedId){
- const selected=rects(s).find(r=>r.id===selectedId)||screens({...s,hideBottom:false}).find(r=>r.id===selectedId);
+ const floating=s.stickMode==='floating';
+ const selected=rects(s).find(r=>r.id===selectedId&&(!floating||r.kind!=='dpad'))||screens({...s,hideBottom:false}).find(r=>r.id===selectedId);
  if(selected&&contains(selected.kind?expanded(selected):selected,p))return selected;
- return hit(s,p);
+ return hit(s,floating?{...p,stick:false}:p);
 }
 // Screens are deliberately excluded: controls may overlay the game picture.
 export function findFreePosition(s,frame,{excludeId=frame.id}={}){

@@ -29,19 +29,12 @@ for path in beta.iterdir():
     content = original.replace('?v=', '?beta=').replace("searchParams.get('v')", "searchParams.get('beta')")
     for key in ('court-nds-v1', 'court-touch-layout-v1', 'court-layout-recovery', 'web-nds-show-fps', 'web-nds-mute'):
         content = content.replace(key, 'beta-' + key)
-    if path.name in {'index.html', 'update.html'}:
-        content = content.replace('<title>Web NDS</title>', '<title>Web NDS 测试版</title>')
-        content = content.replace('name="apple-mobile-web-app-title" content="Web NDS"',
-                                  'name="apple-mobile-web-app-title" content="Web NDS 测试版"')
-        content = content.replace('id="pageTitle" tabindex="-1">游戏库<', 'id="pageTitle" tabindex="-1">游戏库 · 测试版<')
-    elif path.name == 'app.mjs':
-        content = content.replace("library:'游戏库'", "library:'游戏库 · 测试版'")
     if content != original:
         path.write_text(content)
 
 app_manifest = beta / 'manifest.webmanifest'
 install = json.loads(app_manifest.read_text())
-install.update(name='Web NDS 测试版', short_name='Web NDS 测试版', id='/web-nds/beta/')
+install['id'] = '/web-nds/beta/'
 app_manifest.write_text(json.dumps(install, ensure_ascii=False, separators=(',', ':')) + '\n')
 
 for asset in manifest['assets']:
