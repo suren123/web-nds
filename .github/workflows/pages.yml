@@ -24,11 +24,18 @@ jobs:
       - name: Check out the approved beta build
         uses: actions/checkout@v4
         with:
-          ref: fb256910c7cbb112357a85d3e869b7de93785a9a # feature/emulatorjs-multiplatform
+          ref: 409680703d818c03e848691b57de20961188aafd # feature/emulatorjs-multiplatform
           path: beta-source
           persist-credentials: false
       - name: Stage the separate beta app
         run: python3 scripts/stage-pages-beta.py beta-source/dist dist/beta
+      - name: Cache the verified Play! build
+        uses: actions/cache@v4
+        with:
+          path: dist/beta/play
+          key: play-web-${{ hashFiles('beta-source/scripts/prepare-play.py') }}
+      - name: Stage Play! and verify both upstream checksums
+        run: python3 beta-source/scripts/prepare-play.py --output dist/beta/play
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
