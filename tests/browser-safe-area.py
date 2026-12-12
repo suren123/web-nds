@@ -193,6 +193,9 @@ async def exercise(page, name, base, game):
     await inside(page, landscape, '#gameDialog')
     await inside(page, landscape, '#resumeGame #saveSnapshot #pauseControls #pauseMute #pauseLibrary', True)
     await page.locator('#pauseControls').tap()
+    # The board also exists behind the pause dialog while IndexedDB loads
+    # the game's profile. Wait for the editor before measuring its preview.
+    await expect(page.locator('#panel')).to_be_visible()
     preview = await check_touch(page, landscape, editor=True)
     await inside(page, landscape, '#stickMode #selected #holdToggle #allOpacity #addControl #resetLayout .editor-advanced>summary', True)
     await page.locator('.editor-advanced>summary').tap()
