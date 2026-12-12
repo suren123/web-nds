@@ -24,7 +24,7 @@ jobs:
       - name: Check out the approved beta build
         uses: actions/checkout@v4
         with:
-          ref: ff09eaa74a117727ccc0d35207fdb7ab8fb085dc # webnds-library-redesign
+          ref: fb256910c7cbb112357a85d3e869b7de93785a9a # feature/emulatorjs-multiplatform
           path: beta-source
           persist-credentials: false
       - name: Stage the separate beta app
