@@ -24,7 +24,7 @@ jobs:
       - name: Check out the approved beta build
         uses: actions/checkout@v4
         with:
-          ref: 409680703d818c03e848691b57de20961188aafd # feature/emulatorjs-multiplatform
+          ref: d1e57e6ec5bcf8cd187193d1db62bc641712fad0 # feature/emulatorjs-multiplatform
           path: beta-source
           persist-credentials: false
       - name: Stage the separate beta app
