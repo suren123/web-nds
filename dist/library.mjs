@@ -1,9 +1,18 @@
-import {dbEntries, dbGet, dbMutate, dbPut, legacyRomIdentity, romIdentity} from './storage.mjs?v=0.0.1-pwa21';
-import {validState} from './layout.mjs?v=0.0.1-pwa21';
+import {dbEntries, dbGet, dbMutate, dbPut, legacyRomIdentity, romIdentity} from './storage.mjs?v=0.0.1-pwa22';
+import {defaultLayout, validState} from './layout.mjs?v=0.0.1-pwa22';
+import {SYSTEMS} from './systems.mjs?v=0.0.1-pwa22';
 
-export const GAME_ID = /^sha256-[a-f0-9]{64}-\d+$/;
+const extraSystems = Object.keys(SYSTEMS).filter(system => system !== 'nds').join('|');
+export const GAME_ID = new RegExp('^(?:(' + extraSystems + ')-)?sha256-[a-f0-9]{64}-[0-9]+$');
+export function systemForId(id) {
+ // The legacy header-hash save IDs and full NDS IDs both lack a prefix.
+ return GAME_ID.exec(id)?.[1] || 'nds';
+}
 export const DEFAULT_LAYOUT_KEY = 'layout:default';
-const SNAPSHOT_FORMAT = 'desmume-wasm-dst12-v1';
+export function defaultLayoutKey(system = 'nds') {
+ if (!Object.hasOwn(SYSTEMS, system)) throw Error('主机平台无效');
+ return system === 'nds' ? DEFAULT_LAYOUT_KEY : DEFAULT_LAYOUT_KEY + ':' + system;
+}
 export const snapshotKey = id => 'snapshot:' + id;
 const MIGRATION_KEY = 'migration:library:v1';
 const gameKey = id => 'game:' + id;
@@ -45,24 +54,30 @@ export async function decodeBannerIcon(file) {
 
 async function describeGame(file, onProgress) {
  const id = await romIdentity(file, onProgress);
- const [legacyId, icon] = await Promise.all([legacyRomIdentity(file), decodeBannerIcon(file)]);
+ const system = systemForId(id);
+ const [legacyId, icon] = system === 'nds'
+  ? await Promise.all([legacyRomIdentity(file), decodeBannerIcon(file)])
+  : [null, null];
  return {
-  id, name: file.name, size: file.size, lastModified: file.lastModified,
+  id, system, name: file.name, size: file.size, lastModified: file.lastModified,
   legacyId, icon, hasROM: true, addedAt: new Date().toISOString(), lastPlayed: null,
  };
 }
 
-export async function importGame(file, defaultLayout, onProgress) {
+export async function importGame(file, template, onProgress) {
  const game = await describeGame(file, onProgress);
  const metadataKey = gameKey(game.id);
  const profileKey = layoutKey(game.id);
- return dbMutate([metadataKey, profileKey, DEFAULT_LAYOUT_KEY], records => {
+ const defaultKey = defaultLayoutKey(game.system);
+ return dbMutate([metadataKey, profileKey, defaultKey], records => {
   const previous = records.get(metadataKey);
   if (previous?.hasROM) return {result: previous};
   const metadata = previous ? {...previous, hasROM: true} : game;
   const puts = [[metadataKey, metadata], [romKey(game.id), file.slice()]];
   if (!records.get(profileKey)) {
-   puts.push([profileKey, validState(records.get(DEFAULT_LAYOUT_KEY) || defaultLayout)]);
+   const fallback = (template?.system || 'nds') === game.system ? template : null;
+   const layout = records.get(defaultKey) || fallback || defaultLayout(game.system);
+   puts.push([profileKey, validateProfile(game.id, layout)]);
   }
   return {puts, result: metadata};
  });
@@ -116,6 +131,7 @@ export function putGameRenderScale(id, renderScale) {
  return dbMutate([key], records => {
   const game = records.get(key);
   if (!game) throw Error('找不到这款游戏');
+  if (systemForId(id) !== 'nds') throw Error('仅 NDS 支持渲染分辨率设置');
   const updated = {...game, renderScale};
   return {puts: [[key, updated]], result: updated};
  });
@@ -157,34 +173,81 @@ export function getGameLayout(id) {
  return dbGet(layoutKey(id));
 }
 
-export function putGameLayout(id, layout) {
+function validateProfile(id, layout) {
  if (!GAME_ID.test(id)) throw Error('游戏布局标识无效');
- return dbPut(layoutKey(id), validState(layout));
+ const profile = validState(layout);
+ if (systemForId(id) !== (profile.system || 'nds')) throw Error('按键布局与游戏平台不匹配');
+ return profile;
 }
 
-export function getDefaultLayout() {
- return dbGet(DEFAULT_LAYOUT_KEY);
+export function putGameLayout(id, layout) {
+ return dbPut(layoutKey(id), validateProfile(id, layout));
+}
+
+export async function getDefaultLayout(system = 'nds') {
+ const template = await dbGet(defaultLayoutKey(system));
+ return template || (system === 'nds' ? undefined : defaultLayout(system));
 }
 
 export function putDefaultLayout(layout) {
- return dbPut(DEFAULT_LAYOUT_KEY, validState(layout));
+ const profile = validState(layout);
+ return dbPut(defaultLayoutKey(profile.system), profile);
+}
+
+const snapshotFormat = id => SYSTEMS[systemForId(id)].snapshotFormat;
+
+function validSnapshot(id, bytes) {
+ return GAME_ID.test(id) && bytes instanceof Uint8Array &&
+  bytes.length >= 32 && bytes.length <= 32 * 1024 * 1024;
 }
 
 export async function getGameSnapshot(id) {
  const record = await dbGet(snapshotKey(id));
- if (record?.format !== SNAPSHOT_FORMAT || !(record.bytes instanceof Uint8Array) ||
-     record.bytes.length < 32 || record.bytes.length > 32 * 1024 * 1024) return undefined;
+ if (!record?.format || record.format !== snapshotFormat(id) || !validSnapshot(id, record.bytes)) return undefined;
+ if (record.gameId !== id && !(record.gameId === undefined && systemForId(id) === 'nds')) return undefined;
  return record.bytes;
 }
 
+export function snapshotEntry(id, bytes) {
+ const format = snapshotFormat(id);
+ if (!format || !validSnapshot(id, bytes)) throw Error('快照格式或尺寸无效');
+ return [snapshotKey(id), {gameId: id, format, bytes}];
+}
+
 export function putGameSnapshot(id, bytes) {
- return dbPut(snapshotKey(id), {format: SNAPSHOT_FORMAT, bytes});
+ return dbPut(...snapshotEntry(id, bytes));
+}
+
+export function saveFilename(id, name) {
+ const system = SYSTEMS[systemForId(id)];
+ return (name || system.name + '-save').replace(/\.[^.]+$/, '') + system.saveExt;
+}
+
+// User-selected save files need format checks before replacing a working save.
+// Older NDS backups also contain opaque, footerless battery data, accepted only
+// by the legacy restore path in data-manager.
+export function validateSave(id, bytes) {
+ if (!GAME_ID.test(id) || !(bytes instanceof Uint8Array) || !bytes.length || bytes.length > 16777216) return false;
+ switch (systemForId(id)) {
+  case 'nds': {
+   if (bytes.length <= 40) return false;
+   const footer = new DataView(bytes.buffer, bytes.byteOffset + bytes.length - 40, 40);
+   const written = footer.getUint32(0, true), padded = footer.getUint32(4, true);
+   return new TextDecoder().decode(bytes.subarray(-16)) === '|-DESMUME SAVE-|' &&
+    footer.getUint32(20, true) === 0 && written > 0 && written <= padded && padded <= bytes.length - 40;
+  }
+  case 'psx': return bytes.length === 128 * 1024; // One raw PS1 memory card.
+  case 'gba': return [512, 8192, 32768, 65536, 131072].includes(bytes.length);
+  // Other libretro save RAM sizes depend on the cartridge mapper.
+  default: return true;
+ }
 }
 
 export async function getGameSave(id) {
  const saveKey = 'save:' + id;
  const current = await dbGet(saveKey);
  if (current) return current;
+ if (systemForId(id) !== 'nds') return undefined;
  const game = await getGame(id);
  if (!game?.legacyId) return undefined;
  const oldKey = 'save:' + game.legacyId;

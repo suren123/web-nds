@@ -7,8 +7,8 @@
  <meta name="apple-mobile-web-app-capable" content="yes">
  <meta name="apple-mobile-web-app-title" content="Web NDS">
  <title>Web NDS</title>
- <meta name="description" content="带游戏库和可调触控的 NDS 模拟器。">
- <link rel="stylesheet" href="style.css?v=0.0.1-pwa21">
+ <meta name="description" content="支持 NDS、GBA、PS1 等平台和逐游戏触控布局的网页模拟器。">
+ <link rel="stylesheet" href="style.css?v=0.0.1-pwa22">
  <link rel="manifest" href="manifest.webmanifest">
  <link rel="apple-touch-icon" href="icon-192.png">
 </head>
@@ -32,19 +32,21 @@
    </div>
   </div>
  </header>
- <input id="romFile" type="file" accept=".nds" hidden>
+ <input id="romFile" type="file" hidden>
 
  <main id="libraryPage" class="page library-page" aria-labelledby="pageTitle">
   <p id="libraryStatus" class="notice" role="status"></p>
+  <nav id="systemFilter" aria-label="筛选游戏平台" hidden></nav>
   <section id="libraryEmpty" class="library-empty" hidden>
    <div class="empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="9" rx="2"/><path d="M5 15h14l2 4a1 1 0 0 1-1 2H4a1 1 0 0 1-1-2Z"/></svg></div>
-   <button id="importEmpty" class="primary" type="button">导入 NDS 游戏</button>
+   <button id="importEmpty" class="primary" type="button">导入游戏</button>
   </section>
   <section id="recentCard" class="recent-card" aria-labelledby="recentHeading" hidden>
    <h2 id="recentHeading">最近游玩</h2>
    <div class="recent-content">
     <div id="recentCover" class="game-cover" aria-hidden="true"></div>
     <div class="recent-content-main">
+     <span class="platform-name" id="recentSystem"></span>
      <strong id="recentTitle" class="recent-title"></strong>
      <button id="recentROM" class="primary" type="button">继续上次</button>
     </div>
@@ -59,6 +61,7 @@
  <main id="detailPage" class="page detail-page" aria-labelledby="detailTitle" hidden>
   <div id="detailCover" class="game-cover detail-cover" aria-hidden="true"></div>
   <div class="detail-content">
+   <p id="detailSystem" class="platform-name"></p>
    <h2 id="detailTitle" class="detail-title"></h2>
    <button id="playGame" class="primary wide play-button" type="button"><span aria-hidden="true">▶</span> 继续游戏</button>
    <p id="detailStatus" class="notice" role="status"></p>
@@ -66,7 +69,7 @@
     <button id="readSave" class="action-row" type="button">读取存档</button>
     <button id="viewSaves" class="action-row" type="button">查看存档</button>
     <button id="open" class="action-row" type="button">按键设置</button>
-    <label class="switch-row render-scale-row">渲染分辨率
+    <label id="detailScaleRow" class="switch-row render-scale-row">渲染分辨率
      <select id="detailRenderScale"><option value="1">原生 (1×)</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
     </label>
    </div>
@@ -102,8 +105,9 @@
   <section class="settings-group" aria-labelledby="touchSettingsHeading">
    <h2 id="touchSettingsHeading">触控</h2>
    <div class="action-stack">
+    <label class="switch-row platform-row">游戏平台<select id="layoutSystem"></select></label>
     <button id="defaultLayout" class="action-row" type="button">新游戏默认布局</button>
-    <button id="restoreOriginalLayout" class="action-row" type="button" hidden>导入正式版布局</button>
+    <button id="restoreOriginalLayout" class="action-row" type="button" hidden>导入正式版 NDS 布局</button>
    </div>
   </section>
   <section class="settings-group data-settings" aria-labelledby="dataSettingsHeading">
@@ -129,8 +133,13 @@
     <div class="row"><button id="refreshData" type="button">刷新状态</button><button id="persistData" type="button">申请持久存储</button></div>
    </details>
    <details class="data-details">
+    <summary>支持的游戏格式</summary>
+    <p>NDS · .nds<br>GBA · .gba<br>GB / GBC · .gb / .gbc<br>FC · .nes<br>SFC · .sfc / .smc<br>MD · .md / .gen / .smd<br>PS1（实验） · 单碟 .chd / .pbp / PS-X EXE</p>
+   </details>
+   <details class="data-details">
     <summary>关于 Web NDS</summary>
-    <p>Web NDS 0.0.1 · pwa21</p>
+    <p>Web NDS 0.0.1 · pwa22</p>
+    <p><a href="https://github.com/EmulatorJS/EmulatorJS/tree/v4.2.3" target="_blank" rel="noopener noreferrer">EmulatorJS 4.2.3 · GPLv3</a></p>
     <p><a href="core/NOTICE.html" target="_blank" rel="noopener">内核来源与开源许可</a></p>
    </details>
   </section>
@@ -138,7 +147,7 @@
 
  <section id="workspace" aria-label="游戏画面">
   <div class="canvas-wrap" id="canvasWrap">
-   <canvas id="board" aria-label="NDS 游戏画面与触控按键"></canvas>
+   <canvas id="board" aria-label="游戏画面与触控按键"></canvas>
    <span id="fpsOverlay" hidden>FPS —</span>
    <button id="exitFocus" type="button" aria-label="打开暂停菜单">MENU</button>
   </div>
@@ -168,12 +177,7 @@
     <details>
      <summary>组合与名称</summary>
      <p id="combinationReadout" class="notice"></p>
-     <div class="combo-choices">
-      <label><input type="checkbox" data-combo-input="a"> A</label><label><input type="checkbox" data-combo-input="b"> B</label>
-      <label><input type="checkbox" data-combo-input="x"> X</label><label><input type="checkbox" data-combo-input="y"> Y</label>
-      <label><input type="checkbox" data-combo-input="l"> L</label><label><input type="checkbox" data-combo-input="r"> R</label>
-      <label><input type="checkbox" data-combo-input="start"> START</label><label><input type="checkbox" data-combo-input="select"> SELECT</label>
-     </div>
+     <div id="comboChoices" class="combo-choices"></div>
      <label class="select-label" for="customName">按键名称</label>
      <input id="customName" type="text" maxlength="8" placeholder="自动显示组合" autocomplete="off">
     </details>
@@ -187,7 +191,7 @@
    <details class="editor-advanced">
     <summary>高级</summary>
     <div id="warning" class="warning" role="status" hidden></div>
-    <div class="row"><button id="hideBottom" type="button">隐藏下屏</button><button id="swap" type="button">大小屏互换</button></div>
+    <div id="screenActions" class="row"><button id="hideBottom" type="button">隐藏下屏</button><button id="swap" type="button">大小屏互换</button></div>
     <section class="editor-section" aria-labelledby="gridHeading">
      <h3 id="gridHeading">网格与排列</h3>
      <div class="editor-checks"><label><input id="gridEnabled" type="checkbox" checked> 显示网格</label><label><input id="snapEnabled" type="checkbox" checked> 吸附对齐</label></div>
@@ -221,7 +225,7 @@
    <div class="action-stack">
     <button id="saveSnapshot" class="action-row" type="button">保存快照</button>
     <button id="pauseControls" class="action-row" type="button">调整触控</button>
-    <label class="switch-row render-scale-row">渲染分辨率
+    <label id="pauseScaleRow" class="switch-row render-scale-row">渲染分辨率
      <select id="pauseRenderScale"><option value="1">原生 (1×)</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
     </label>
     <button id="pauseMute" class="action-row" type="button" aria-pressed="false">静音</button>
@@ -237,7 +241,14 @@
    <button id="cancelRotate" type="button">返回</button>
   </div>
  </dialog>
+ <dialog id="loadingDialog" aria-labelledby="loadingTitle">
+  <div class="loading-content">
+   <h2 id="loadingTitle">正在启动游戏</h2>
+   <p id="coreStatus" class="notice" role="status"></p>
+   <button id="cancelCore" type="button">取消</button>
+  </div>
+ </dialog>
  <div id="toast" role="status"></div>
- <script type="module" src="app.mjs?v=0.0.1-pwa21"></script>
+ <script type="module" src="app.mjs?v=0.0.1-pwa22"></script>
 </body>
 </html>

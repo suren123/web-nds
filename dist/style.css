@@ -386,3 +386,15 @@ button.primary:not(:disabled):is(:active, .touch-pressed) { box-shadow: inset 0 
   button:not(:disabled):is(:active, .touch-pressed) { transform: translateY(1px); }
   button.game-card:is(:active, .touch-pressed) { transform: scale(.98); }
 }
+
+/* The core presents its own WebGL surface behind the transparent input layer. */
+.core-video { position:absolute; pointer-events:none; border:0; }
+#board { position:relative; }
+#systemFilter { display:flex; gap:8px; margin-bottom:16px; overflow-x:auto; scrollbar-width:none; }
+#systemFilter button { flex:none; border-radius:22px; border-color:transparent; }
+#systemFilter [aria-pressed="true"] { color:var(--accent-ink); background:var(--accent); }
+.platform-name { color:var(--accent); font-weight:700; font-size:13px; letter-spacing:.03em; }
+.game-card .platform-name { padding:0 11px 11px; font-size:12px; color:var(--muted); }
+.game-card:has(.platform-name) .game-card-title { padding-bottom:3px; }
+.platform-row select { width:auto; min-height:40px; }
+.loading-content { display:grid; gap:18px; text-align:center; padding:24px; }

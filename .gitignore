@@ -5,3 +5,17 @@ artifacts/
 *.sav
 *.dsv
 .DS_Store
+*.gba
+*.gb
+*.gbc
+*.nes
+*.sfc
+*.smc
+*.gen
+*.smd
+*.chd
+*.pbp
+*.srm
+*.mcr
+*.iso
+*.exe
