@@ -1,17 +1,17 @@
-import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa24';
-import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa24';
-import {installViewport} from './viewport.mjs?v=0.0.1-pwa24';
-import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa24';
-import {SYSTEMS,systemOf,gameFileTypes} from './systems.mjs?v=0.0.1-pwa24';
-import {EJSEngine} from './ejs-engine.mjs?v=0.0.1-pwa24';
-import {SwitchEngine,switchAvailable} from './switch-engine.mjs?v=0.0.1-pwa24';
-import {PSPEngine} from './psp-engine.mjs?v=0.0.1-pwa24';
-import {PlayEngine} from './play-engine.mjs?v=0.0.1-pwa24';
-import {ThreeEngine} from './three-engine.mjs?v=0.0.1-pwa24';
-import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa24';
-import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa24';
-import {saveFilename,validateSave,migrateLibrary,listGames,importGame,getGame,getGameFile,removeGameROM,markPlayed,putGameRenderScale,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave,getGameSnapshot,putGameSnapshot,snapshotEntry,snapshotKey} from './library.mjs?v=0.0.1-pwa24';
-import {W,H,playLayout,stickAxes,dualScreen,swapScreens,setBottomHidden,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,defaultLayout as factoryLayout,assignable,keyLabel,screenRatio,isShoulder,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa24';
+import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa25';
+import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa25';
+import {installViewport} from './viewport.mjs?v=0.0.1-pwa25';
+import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,addCircle,moveToCircle,setTopKey,pausePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa25';
+import {SYSTEMS,systemOf,gameFileTypes} from './systems.mjs?v=0.0.1-pwa25';
+import {EJSEngine} from './ejs-engine.mjs?v=0.0.1-pwa25';
+import {SwitchEngine,switchAvailable} from './switch-engine.mjs?v=0.0.1-pwa25';
+import {PSPEngine} from './psp-engine.mjs?v=0.0.1-pwa25';
+import {PlayEngine} from './play-engine.mjs?v=0.0.1-pwa25';
+import {ThreeEngine} from './three-engine.mjs?v=0.0.1-pwa25';
+import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa25';
+import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa25';
+import {saveFilename,validateSave,migrateLibrary,listGames,importGame,getGame,getGameFile,removeGameROM,markPlayed,putGameRenderScale,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave,getGameSnapshot,putGameSnapshot,snapshotEntry,snapshotKey} from './library.mjs?v=0.0.1-pwa25';
+import {W,H,playLayout,stickAxes,dualScreen,swapScreens,setBottomHidden,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,defaultLayout as factoryLayout,assignable,keyLabel,screenRatio,isShoulder,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa25';
 const $=s=>document.querySelector(s),board=$('#board'),STORAGE='court-touch-layout-v1',controlLayers=new Map();
 let ctx=board.getContext('2d');
 const playSurface=globalThis.getComputedStyle?.(board).getPropertyValue('--play-surface').trim()||'#173544';
@@ -75,6 +75,7 @@ function useLayout(layout,id){
  state=validState(layout);
  buildCombinations();
  layoutGameId=id;
+ showTopKeys(false);
  selected='dpad';
  history=[];
  multi.clear();
@@ -98,19 +99,20 @@ function refreshPlayLayout(){
  const style=globalThis.getComputedStyle?.(board);
  const inset=edge=>parseFloat(style?.getPropertyValue('--game-safe-'+edge))||0;
  const left=Math.max(0,inset('left')+area.left-rect.left);
- const right=Math.max(0,inset('right')+rect.right-area.right);
+ const right=Math.max(0,inset('right')+rect.left+rect.width-area.left-area.width);
  const top=Math.max(0,inset('top')+area.top-rect.top);
- const bottom=Math.max(0,inset('bottom')+rect.bottom-area.bottom);
- if(left||right||top||bottom){
-  playing=playLayout(state,{
-   x:left*W/rect.width,y:top*H/rect.height,
-   width:W-(left+right)*W/rect.width,height:H-(top+bottom)*H/rect.height
-  });
- }
+ const bottom=Math.max(0,inset('bottom')+rect.top+rect.height-area.top-area.height);
+ const bounds={
+  x:left*W/rect.width,y:top*H/rect.height,
+  width:W-(left+right)*W/rect.width,height:H-(top+bottom)*H/rect.height
+ };
+ playing=playLayout(state,bounds);
  const fps=$('#fpsOverlay');
  fps.style?.setProperty('right',right+8+'px');
  fps.style?.setProperty('top',top+8+'px');
- const menu=objectFor(playing,'menu'),button=$('#exitFocus');
+ const button=$('#exitFocus'),key=objectFor(playing,'menu');
+ button.classList[key?'remove':'add']('pause-icon');
+ const menu=key||pausePosition(playing,bounds,Math.min(44*W/rect.width,bounds.width,bounds.height),showFPS);
  for(const [edge,value,base]of [['left',menu.x,W],['top',menu.y,H],['width',menu.width,W],['height',menu.height,H]]){
   button.style?.setProperty(edge,`${100*value/base}%`);
  }
@@ -1161,7 +1163,7 @@ document.addEventListener('visibilitychange',()=>{
  else returnFromBackground();
 });
 window.addEventListener('pageshow',e=>{if(e.persisted)returnFromBackground();});
-const BUILD='0.0.1-pwa24';
+const BUILD='0.0.1-pwa25';
 let swRegistration,allowUpdateReload=false;
 function askWorker(worker,message){return new Promise((resolve,reject)=>{if(!worker){reject(Error('离线服务尚未准备好'));return;}const channel=new MessageChannel(),timer=setTimeout(()=>{channel.port1.close();reject(Error('离线服务响应超时'));},30000);channel.port1.onmessage=({data})=>{clearTimeout(timer);channel.port1.close();resolve(data);};worker.postMessage(message,[channel.port2]);});}
 async function registration(){if(!('serviceWorker' in navigator))throw Error('此浏览器不支持离线缓存');return swRegistration||=await navigator.serviceWorker.register('sw.js',{updateViaCache:'none'});}
@@ -1250,7 +1252,13 @@ function syncEditor(){
  const editable=isCircle(selected);$('#customEditor').hidden=!editable;
  $('#holdToggle').checked=editable&&getObject().holdToggle===true;
  if(editable){const b=getObject();$('#controlColor').value=b.color||(isCustom(selected)?(selected==='comboA'?'lime':'blue'):'dark');$('#customName').value=b.customLabel||'';$('#combinationReadout').textContent=(b.inputs||[b.id]).length?'同时按住：'+(b.inputs||[b.id]).map(k=>keyLabel(state,k)).join(' + '):'尚未设置，游戏中不会触发输入';for(const box of document.querySelectorAll('[data-combo-input]'))box.checked=(b.inputs||[b.id]).includes(box.dataset.comboInput);}
- $('#deleteControl').disabled=!isCircle(selected);syncSelection();
+ const top=state.buttons.find(b=>b.id===selected&&!isCustom(b.id));
+ $('#deleteControl').disabled=!editable&&!top;
+ const transfer=$('#moveToCircle');
+ transfer.hidden=!top||!assignable(state).includes(selected);
+ if(!transfer.hidden)transfer.textContent='将 '+top.label+' 移到下方圆键';
+ if(!$('#topKeys').hidden)renderTopKeys();
+ syncSelection();
 }
 for(const [id,key]of [['gridEnabled','grid'],['snapEnabled','snap']])$('#'+id).onchange=e=>{remember();state.editor[key]=e.target.checked;save();};
 $('#gridStep').onchange=e=>{remember();state.editor.gridSize=Math.max(4,Math.min(32,Number(e.target.value)||8));save();};
@@ -1294,12 +1302,66 @@ for(const button of document.querySelectorAll('[data-align]'))button.onclick=()=
 $('#eightRows').onclick=()=>{try{const draft=clone(state);arrangeEight(draft);remember();state=draft;updated();syncControls();toast('圆键已排列，可撤销');}catch(e){toast(e.message);}};
 function refreshControlList(){
  const list=$('#selected');list.replaceChildren();
- for(const r of [...rects(state),...screens({...state,hideBottom:false})]){const o=document.createElement('option');o.value=r.id;o.textContent=r.customLabel||r.label||names[r.id]||r.id;list.append(o);}
+ const title=r=>{
+  const label=r.customLabel||r.label||names[r.id]||r.id;
+  return r.kind==='button'?label+' · 长键':label;
+ };
+ for(const r of [...rects(state),...screens({...state,hideBottom:false})]){const o=document.createElement('option');o.value=r.id;o.textContent=title(r);list.append(o);}
  const group=$('#controlSelection');group.replaceChildren();multi=new Set([...multi].filter(id=>objectFor(state,id)));
- for(const r of rects(state)){const label=document.createElement('label'),box=document.createElement('input');box.type='checkbox';box.dataset.selectControl=r.id;box.checked=multi.has(r.id);box.onchange=()=>{if(box.checked)multi.add(r.id);else multi.delete(r.id);syncSelection();};label.append(box);const text=document.createElement('span');text.textContent=r.customLabel||r.label||names[r.id]||r.id;label.append(text);group.append(label);}
+ for(const r of rects(state)){const label=document.createElement('label'),box=document.createElement('input');box.type='checkbox';box.dataset.selectControl=r.id;box.checked=multi.has(r.id);box.onchange=()=>{if(box.checked)multi.add(r.id);else multi.delete(r.id);syncSelection();};label.append(box);const text=document.createElement('span');text.textContent=title(r);label.append(text);group.append(label);}
 }
-$('#addControl').onclick=()=>{if(state.buttons.filter(b=>isCustom(b.id)).length>=32){toast('最多 32 个自定义键');return;}try{let n=5;while(state.buttons.some(b=>b.id==='custom'+n))n++;const size=state.circleSize,id='custom'+n;const frame={id,kind:'custom',width:size,height:size,padding:4,x:W-size-16,y:H-size-16};const position=findFreePosition(state,frame);remember();state.buttons.push({id,label:'未设置',customLabel:'',inputs:[],...position,width:size,height:size,padding:4,opacity:state.controlsOpacity});selected=id;updated();syncControls();toast('已新增圆键，请设置名称、输入组合和位置');}catch(e){toast(e.message);}};
-$('#deleteControl').onclick=()=>{if(!isCircle(selected))return;remember();state.faces=state.faces.filter(b=>b.id!==selected);state.buttons=state.buttons.filter(b=>b.id!==selected);controlLayers.delete(selected);multi.delete(selected);selected='dpad';updated();syncControls();toast('已删除，可撤销恢复');};
+function showTopKeys(open){
+ $('#topKeys').hidden=!open;
+ $('#toggleTopKeys').setAttribute('aria-expanded',String(open));
+ if(open)renderTopKeys();
+}
+function renderTopKeys(){
+ const group=$('#topKeys');
+ group.replaceChildren();
+ for(const key of state.buttons.filter(b=>!isCustom(b.id))){
+  const button=document.createElement('button');
+  button.type='button';
+  button.dataset.topKey=key.id;
+  button.textContent=key.label;
+  button.setAttribute('aria-label',key.label);
+  button.setAttribute('aria-pressed',String(!key.hidden));
+  button.onclick=()=>toggleTopKey(key.id);
+  group.append(button);
+ }
+}
+function editKeys(edit){
+ // Commit a single undo step only after validation and placement have succeeded.
+ const draft=clone(state);
+ let next;
+ try{next=edit(draft);}catch(error){toast(error.message);return;}
+ remember();
+ state=draft;
+ selected=next;
+ updated();
+ syncControls();
+}
+function toggleTopKey(id){
+ const adding=!objectFor(state,id);
+ editKeys(draft=>{
+  setTopKey(draft,id,adding);
+  if(adding)return id;
+  return selected===id?'dpad':selected;
+ });
+ if(!adding&&id==='menu')toast('游玩时点暂停图标打开菜单');
+}
+$('#toggleTopKeys').onclick=()=>showTopKeys($('#topKeys').hidden);
+$('#addControl').onclick=()=>editKeys(draft=>addCircle(draft));
+$('#moveToCircle').onclick=()=>editKeys(draft=>moveToCircle(draft,selected));
+$('#deleteControl').onclick=()=>{
+ if($('#deleteControl').disabled)return;
+ if(!isCircle(selected)){toggleTopKey(selected);return;}
+ editKeys(draft=>{
+  draft.faces=draft.faces.filter(b=>b.id!==selected);
+  draft.buttons=draft.buttons.filter(b=>b.id!==selected);
+  controlLayers.delete(selected);
+  return 'dpad';
+ });
+};
 
 syncControls();
 $('#undo').disabled=true;

@@ -4,7 +4,7 @@ import {
  deltaMapping, held, hit, inputsAt, isCircle, isShoulder, keyLabel, normalizeGeometry,
  rects, screenRatio, screens, playLayout, validState, stickAxes, dualScreen, swapScreens, setBottomHidden,
 } from '../dist/layout.mjs';
-import {geometry, hitForEdit, snapPosition} from '../dist/editor.mjs';
+import {geometry, hitForEdit, snapPosition, moveToCircle, setTopKey, pausePosition} from '../dist/editor.mjs';
 import {SYSTEMS,inputMap} from '../dist/systems.mjs';
 
 const platforms={
@@ -182,3 +182,38 @@ racing.screens.main={x:174,y:0,width:536};
 assert.equal(screens(playLayout(racing,island))[0].height,381);
 assert.equal(screens(playLayout(racing,{x:0,y:0,width:W,height:H}))[0].height,402);
 console.log('PASS gameplay fit: screen height, safe controls, dual display touch, unchanged profiles');
+
+// Removed stock keys retain their coordinates but contribute no hit target.
+// Removing a shoulder must not disable combinations or the physical input.
+for(const system of Object.keys(SYSTEMS)){
+ const s=defaultLayout(system),top=rects(s).filter(r=>r.kind==='button');
+ for(const b of top)setTopKey(s,b.id,false);
+ const restored=validState(JSON.parse(JSON.stringify(s)));
+ assert.equal(rects(restored).some(r=>r.kind==='button'),false);
+ const playing=playLayout(restored,island);
+ assert.equal(rects(playing).some(r=>r.kind==='button'),false);
+ const pause=pausePosition(playing,island,44,true);
+ assert.ok(pause.x>=island.x&&pause.x+pause.width<=island.x+island.width);
+ assert.ok(!hit(playing,middle(pause))?.kind);
+ for(const b of top)setTopKey(restored,b.id,true);
+ assert.deepEqual(restored,defaultLayout(system));
+}
+const shoulders=defaultLayout();
+const l=moveToCircle(shoulders,'l'),r=moveToCircle(shoulders,'r');
+assert.equal(deltaMapping(shoulders).items.length,deltaMapping(DEFAULT).items.length);
+const left=middle(control(shoulders,l)),right=middle(control(shoulders,r));
+assert.ok(left.y>H/2&&right.y>H/2&&left.x<right.x);
+assert.deepEqual([...held(shoulders,[left,right])],['l','r']);
+assert.deepEqual([...held(shoulders,[middle(control(shoulders,'comboA'))])],['l','r','a']);
+assert.deepEqual(validState(shoulders),shoulders);
+setTopKey(shoulders,'l',true);
+assert.equal(moveToCircle(shoulders,'l'),l,'reuse the existing single L without adding a duplicate');
+const badHidden=defaultLayout();
+badHidden.buttons.find(b=>b.id==='l').hidden='no';
+assert.throws(()=>validState(badHidden));
+assert.throws(()=>moveToCircle(shoulders,'swap'));
+const crowded=defaultLayout();
+for(let i=5;i<=32;i++)crowded.buttons.push({...control(crowded,'comboA'),id:'custom'+i});
+assert.throws(()=>moveToCircle(crowded,'l'));
+assert.ok(control(crowded,'l'));
+console.log('PASS top keys: restore per platform, pause fallback, combinations, duplicate and capacity checks');

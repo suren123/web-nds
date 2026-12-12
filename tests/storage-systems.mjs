@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {indexedDB, IDBKeyRange} from 'fake-indexeddb';
+import {moveToCircle} from '../dist/editor.mjs';
 import {defaultLayout, applyOpacity, validState} from '../dist/layout.mjs';
 import {dbGet, dbPut, romIdentity, legacyRomIdentity} from '../dist/storage.mjs';
 import {
@@ -46,6 +47,7 @@ assert.deepEqual(await getGameLayout(left.id), gba);
 assert.deepEqual(await getGameLayout(right.id), defaultLayout('gb'));
 assert.throws(() => putGameLayout(right.id, gba));
 const custom = applyOpacity(defaultLayout('gba'), 88);
+moveToCircle(custom, 'r');
 await putGameLayout(left.id, custom);
 await dbPut('save:' + await legacyRomIdentity(file('gb')), new Uint8Array([0x11]));
 assert.equal(await getGameSave(right.id), undefined, 'Never claim an old NDS save from another platform');

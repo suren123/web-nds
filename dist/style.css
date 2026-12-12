@@ -265,6 +265,8 @@ body.focus #workspace, .canvas-wrap { background: var(--play-surface); }
 body.panel #fpsOverlay { display: none; }
 #fpsOverlay { position: absolute; z-index: 2; top: 8px; right: 8px; padding: 4px 7px; border-radius: 6px; background: #061b24cc; color: var(--accent); font: 600 12px/1.4 ui-monospace, monospace; pointer-events: none; }
 #exitFocus { display: none; position: absolute; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 8px; background: transparent; color: transparent; }
+#exitFocus.pause-icon { font-size: 0; border-radius: 50%; background: #0b2230b3; box-shadow: inset 0 0 0 1px #c2e4ec69; }
+#exitFocus.pause-icon::after { content: ""; display: block; margin: auto; width: 13px; height: 15px; border-inline: 4px solid #e9f3ed; }
 
 /* Dialogs use an opaque surface and dim the game without blurring the status bar. */
 dialog {
@@ -332,6 +334,16 @@ select, #customName, textarea {
 select { padding-right: 16px; }
 .render-scale-row select { width: auto; min-height: 40px; }
 #stickMode, #directionSource { margin-bottom: 10px; }
+.key-picker { display:flex; gap:8px; }
+.key-picker select { min-width:0; flex:1; }
+#deleteControl { color:#ffaba9; min-width:58px; }
+#moveToCircle { color:var(--accent); }
+#toggleTopKeys[aria-expanded="true"] { border-color:var(--accent); color:var(--accent); }
+#topKeys { display:grid; grid-template-columns:repeat(auto-fit,minmax(72px,1fr)); gap:6px; margin-bottom:12px; }
+#panel #topKeys button { font-size:13px; padding-inline:3px; font-weight:600; }
+#topKeys button[aria-pressed="false"] { border-style:dashed; color:var(--muted); }
+#topKeys button::before { content:"＋ "; }
+#topKeys button[aria-pressed="true"]::before { content:"✓ "; }
 #controls { display: grid; gap: 12px; margin-top: 10px; }
 .control-head { display: flex; align-items: center; justify-content: space-between; gap: 5px; font-size: 13px; }
 .control-head label { min-width: 0; overflow-wrap: anywhere; }

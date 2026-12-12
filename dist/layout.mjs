@@ -106,7 +106,7 @@ export function rects(s){
  const a=[{id:'dpad',kind:'dpad',x:d.x,y:d.y,width:d.size,height:d.size,padding:d.padding,opacity:d.opacity??100}];
  if(s.directionSource)a[0].directionSource=s.directionSource;
  for(const f of s.faces)a.push({...f,kind:'face',label:f.customLabel||(f.inputs?(f.inputs.map(k=>keyLabel(s,k)).join('+')||'未设置'):keyLabel(s,f.id)),inputs:f.inputs||[f.id],width:f.size,height:f.size});
- return a.concat(s.buttons.map(b=>({...b,kind:isCustom(b.id)?'custom':'button'})));
+ return a.concat(s.buttons.filter(b=>!b.hidden).map(b=>({...b,kind:isCustom(b.id)?'custom':'button'})));
 }
 export function screens(s){
  return Object.entries(s.screens).map(([id,r])=>({id,...r,height:r.width*screenRatio(s,id),touch:touchScreen(s,id)})).filter(r=>!s.hideBottom||!r.touch);
@@ -169,6 +169,7 @@ export function playLayout(s,box){
  for(const r of displays)Object.assign(fitted.screens[r.id],{x:r.x,y:r.y,width:r.width});
  const byId=new Map(controls.map(r=>[r.id,r]));
  for(const obj of [fitted.dpad,...fitted.faces,...fitted.buttons]){
+  if(obj.hidden)continue;
   const {x,y,width,height,padding}=byId.get(obj.id??'dpad');
   Object.assign(obj,{x,y,padding},'size' in obj?{size:width}:{width,height});
  }
@@ -290,6 +291,12 @@ export function validState(input){
   const src=x.buttons.find(z=>z.id===b.id);
   if(!src&&x.version<3&&['custom3','custom4'].includes(b.id))continue;
   if(!src)throw Error('按键数据不完整');
+  // Keep the original key and its coordinates in v4 for restoration and for
+  // older clients that require every system key to be present in the profile.
+  if(x.version===4&&src.hidden!==undefined){
+   if(typeof src.hidden!=='boolean'||isCustom(b.id))throw Error('顶部按键状态无效');
+   if(src.hidden)b.hidden=true;
+  }
   for(const k of ['x','y','width','height','padding'])b[k]=num(src[k],k==='x'?-W:k==='y'?-H:['width','height'].includes(k)?20:0,k==='padding'?40:k==='height'?160:k==='y'?H:W);
  }
  for(const b of [...s.faces,...s.buttons].filter(b=>isCircle(b.id))){

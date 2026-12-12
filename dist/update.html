@@ -8,7 +8,7 @@
  <meta name="apple-mobile-web-app-title" content="Web Arcade">
  <title>Web Arcade</title>
  <meta name="description" content="支持多平台游戏、独立触控布局和本地存档的网页模拟器。">
- <link rel="stylesheet" href="style.css?v=0.0.1-pwa24">
+ <link rel="stylesheet" href="style.css?v=0.0.1-pwa25">
  <link rel="manifest" href="manifest.webmanifest">
  <link rel="icon" href="icon-192.png">
  <link rel="apple-touch-icon" href="icon-192.png">
@@ -143,7 +143,7 @@
    </details>
    <details class="data-details">
     <summary>关于 Web Arcade</summary>
-    <p>Web Arcade 0.0.1 · pwa23</p>
+    <p>Web Arcade 0.0.1 · pwa25</p>
     <p><a href="https://github.com/EmulatorJS/EmulatorJS/tree/v4.2.3" target="_blank" rel="noopener noreferrer">EmulatorJS 4.2.3 · GPLv3</a></p>
     <p><a href="core/NOTICE.html" target="_blank" rel="noopener">内核来源与开源许可</a></p>
     <p><a href="consoles/CREDITS.html" target="_blank" rel="noopener">主机照片来源</a></p>
@@ -174,8 +174,17 @@
     <label class="select-label" for="directionSource">摇杆输出</label>
     <select id="directionSource"><option value="both">方向键和模拟摇杆</option><option value="analog">仅模拟摇杆</option><option value="digital">仅方向键</option></select>
    </div>
-   <label class="select-label sr-only" for="selected">当前按键</label>
-   <select id="selected"></select>
+   <div class="key-picker">
+    <label class="select-label sr-only" for="selected">当前按键</label>
+    <select id="selected"></select>
+    <button id="deleteControl" type="button" aria-label="删除选中按键" disabled>删除</button>
+   </div>
+   <div class="row">
+    <button id="addControl" type="button">新增圆键</button>
+    <button id="toggleTopKeys" type="button" aria-expanded="false" aria-controls="topKeys">增减顶部键</button>
+   </div>
+   <div id="topKeys" role="group" aria-label="顶部按键" hidden></div>
+   <button id="moveToCircle" class="wide" type="button" hidden>移到下方圆键</button>
    <div id="controls"></div>
    <div id="sizeReadout" class="sr-only"></div>
    <section id="customEditor" class="editor-section" hidden>
@@ -196,7 +205,6 @@
     <div class="control-head"><label for="allOpacity">按键不透明度</label><output id="allOpacityValue" for="allOpacity">35%</output></div>
     <input id="allOpacity" type="range" min="0" max="100" step="1" value="35">
    </div>
-   <div class="row"><button id="addControl" type="button">新增圆键</button><button id="deleteControl" type="button">删除选中圆键</button></div>
    <div class="row"><button id="undo" type="button">撤销调整</button><button id="resetLayout" type="button">恢复默认布局</button></div>
    <details class="editor-advanced">
     <summary>高级</summary>
@@ -259,6 +267,6 @@
   </div>
  </dialog>
  <div id="toast" role="status"></div>
- <script type="module" src="app.mjs?v=0.0.1-pwa24"></script>
+ <script type="module" src="app.mjs?v=0.0.1-pwa25"></script>
 </body>
 </html>

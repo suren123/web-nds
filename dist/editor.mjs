@@ -1,6 +1,6 @@
-import {W,H,rects,expanded,overlap,contains,hit,screens,screenRatio} from './layout.mjs?v=0.0.1-pwa24';
+import {W,H,rects,expanded,overlap,contains,hit,screens,screenRatio,isCustom,isShoulder,assignable,keyLabel} from './layout.mjs?v=0.0.1-pwa25';
 export const circleControls=s=>rects(s).filter(r=>r.kind==='face'||r.kind==='custom');
-export const objectFor=(s,id)=>id==='dpad'?s.dpad:s.faces.find(r=>r.id===id)||s.buttons.find(r=>r.id===id)||s.screens[id];
+export const objectFor=(s,id)=>id==='dpad'?s.dpad:s.faces.find(r=>r.id===id)||s.buttons.find(r=>r.id===id&&!r.hidden)||s.screens[id];
 export function geometry(s,id){return rects(s).find(r=>r.id===id)||{id,...s.screens[id],height:s.screens[id].width*screenRatio(s,id)};}
 export function snapPosition(s,id,x,y){const r=geometry(s,id),step=s.editor.gridSize,guides=[];x=Math.max(0,Math.min(W-r.width,x));y=Math.max(0,Math.min(H-r.height,y));if(!s.editor.snap)return{x:Math.min(W-r.width,Math.round(x)),y:Math.min(H-r.height,Math.round(y)),guides};
  const candidates=rects(s).filter(v=>v.id!==id);
@@ -32,12 +32,13 @@ export function hitForEdit(s,p,selectedId){
  if(selected&&contains(selected.kind?expanded(selected):selected,p))return selected;
  return hit(s,floating?{...p,stick:false}:p);
 }
-// Screens are deliberately excluded: controls may overlay the game picture.
-export function findFreePosition(s,frame,{excludeId=frame.id}={}){
+// Controls may overlay the game picture. The fallback pause button also
+// avoids the touch screen and FPS display when there is room.
+export function findFreePosition(s,frame,{excludeId=frame.id,bounds={x:0,y:0,width:W,height:H},avoid=[]}={}){
  const padding=frame.padding||0,width=frame.width??frame.size,height=frame.height??frame.size;
  const kind=frame.kind||'custom',preferred={x:frame.x??W-width-16,y:frame.y??H-height-16};
- const occupied=rects(s).filter(r=>r.id!==excludeId).map(expanded);
- const minX=padding,minY=padding,maxX=W-width-padding,maxY=H-height-padding;
+ const occupied=rects(s).filter(r=>r.id!==excludeId).map(expanded).concat(avoid);
+ const minX=bounds.x+padding,minY=bounds.y+padding,maxX=bounds.x+bounds.width-width-padding,maxY=bounds.y+bounds.height-height-padding;
  if(maxX<minX||maxY<minY)throw Error('画布空间不足，请缩小圆键或减少触控外扩');
  const xs=new Set([Math.max(minX,Math.min(maxX,preferred.x)),maxX]);
  const ys=new Set([Math.max(minY,Math.min(maxY,preferred.y)),maxY]);
@@ -51,4 +52,59 @@ export function findFreePosition(s,frame,{excludeId=frame.id}={}){
  }
  if(!result)throw Error('没有不重叠的空位，请先移动、缩小或删除部分按键');
  return result;
+}
+
+export function addCircle(s,input){
+ if(input!==undefined&&!assignable(s).includes(input))throw Error('这个按键不能改为圆键');
+ if(s.buttons.filter(b=>isCustom(b.id)).length>=32)throw Error('最多 32 个自定义键');
+ let n=5;
+ while(s.buttons.some(b=>b.id==='custom'+n))n++;
+ const size=s.circleSize,id='custom'+n;
+ const frame={id,kind:'custom',width:size,height:size,padding:4};
+ if(input){
+  // Prefer a new pair next to the bottom action row, aligned with B and A.
+  const bottom=s.faces.filter(f=>f.y>H/2).sort((a,b)=>b.y-a.y)[0];
+  const x=bottom?Math.min(...s.faces.filter(f=>Math.abs(f.y-bottom.y)<size/2).map(f=>f.x)):W*.85-size;
+  const gap=size+16;
+  frame.x=x-gap*(isShoulder(input)&&input.startsWith('l')?2:1);
+  frame.y=bottom?.y??H-size-24;
+ }
+ const position=findFreePosition(s,frame);
+ s.buttons.push({id,label:input?keyLabel(s,input):'未设置',customLabel:'',inputs:input?[input]:[],
+  ...position,width:size,height:size,padding:frame.padding,opacity:s.controlsOpacity});
+ return id;
+}
+
+export function moveToCircle(s,id){
+ const button=s.buttons.find(b=>b.id===id&&!b.hidden);
+ if(!button||!assignable(s).includes(id))throw Error('这个按键不能改为圆键');
+ const existing=circleControls(s).find(r=>r.inputs.length===1&&r.inputs[0]===id);
+ // Find room before hiding the source, so a full layout is left untouched.
+ const target=existing?.id??addCircle(s,id);
+ button.hidden=true;
+ return target;
+}
+
+export function setTopKey(s,id,visible){
+ const button=s.buttons.find(b=>b.id===id&&!isCustom(id));
+ if(!button)throw Error('当前平台不支持该按键');
+ if(!visible){button.hidden=true;return;}
+ if(!button.hidden)return;
+ // The old place might have been taken while the key was removed.
+ const position=findFreePosition(s,{...button,kind:'button'});
+ Object.assign(button,position);
+ delete button.hidden;
+}
+
+export function pausePosition(s,bounds,size,showFPS){
+ const frame={kind:'button',width:size,height:size,
+  x:bounds.x+bounds.width-size-6,y:bounds.y+size+12};
+ const fps=showFPS?[{x:bounds.x+bounds.width-size*2,y:bounds.y,width:size*2,height:size}]:[];
+ const touch=screens(s).filter(r=>r.touch);
+ for(const avoid of [fps.concat(touch),fps]){
+  try{return {...frame,...findFreePosition(s,frame,{bounds,avoid})};}
+  catch{/* Try a less restrictive position on a crowded layout. */}
+ }
+ // Even a completely covered board must still have a reachable exit.
+ return {...frame,x:bounds.x,y:bounds.y};
 }

@@ -1,9 +1,9 @@
-import {isPSPSave} from './psp-save.mjs?v=0.0.1-pwa24';
-import {isThreeSave} from './three-assets.mjs?v=0.0.1-pwa24';
-import {validatePlaySave} from './play-engine.mjs?v=0.0.1-pwa24';
-import {dbEntries, dbGet, dbMutate, dbPut, legacyRomIdentity, romIdentity} from './storage.mjs?v=0.0.1-pwa24';
-import {defaultLayout, validState} from './layout.mjs?v=0.0.1-pwa24';
-import {SYSTEMS} from './systems.mjs?v=0.0.1-pwa24';
+import {isPSPSave} from './psp-save.mjs?v=0.0.1-pwa25';
+import {isThreeSave} from './three-assets.mjs?v=0.0.1-pwa25';
+import {validatePlaySave} from './play-engine.mjs?v=0.0.1-pwa25';
+import {dbEntries, dbGet, dbMutate, dbPut, legacyRomIdentity, romIdentity} from './storage.mjs?v=0.0.1-pwa25';
+import {defaultLayout, validState} from './layout.mjs?v=0.0.1-pwa25';
+import {SYSTEMS} from './systems.mjs?v=0.0.1-pwa25';
 
 const extraSystems = Object.keys(SYSTEMS).filter(system => system !== 'nds').join('|');
 export const GAME_ID = new RegExp('^(?:(' + extraSystems + ')-)?sha256-[a-f0-9]{64}-[0-9]+$');
