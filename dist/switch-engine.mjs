@@ -1,4 +1,4 @@
-import {getSwitchAssets} from './switch-assets.mjs?v=0.0.1-pwa23';
+import {getSwitchAssets} from './switch-assets.mjs?v=0.0.1-pwa24';
 
 // The pinned Eden build imports a shared i64 memory (256 to 262144 pages).
 // Validate the module shape without reserving its heap while browsing the library.

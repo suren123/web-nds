@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {
  DEFAULT, W, H, assignable, applySizes, arrangeRows, conflicts, defaultLayout,
  deltaMapping, held, hit, inputsAt, isCircle, isShoulder, keyLabel, normalizeGeometry,
- rects, screenRatio, screens, validState, stickAxes, dualScreen, swapScreens, setBottomHidden,
+ rects, screenRatio, screens, playLayout, validState, stickAxes, dualScreen, swapScreens, setBottomHidden,
 } from '../dist/layout.mjs';
 import {geometry, hitForEdit, snapPosition} from '../dist/editor.mjs';
 import {SYSTEMS,inputMap} from '../dist/systems.mjs';
@@ -149,3 +149,36 @@ assert.equal(geometry(ds3,'mini').height,small.height);
 assert.deepEqual(screens(setBottomHidden(ds3,true)),[small]);
 assert.deepEqual(swapScreens(ds3),defaultLayout('3ds'));
 console.log('PASS platform layouts: controls, combinations, one and two screens, aspect ratios, analog stick and editing');
+
+// The shell can extend to the glass. Visible controls and screens cannot.
+const island={x:62,y:0,width:750,height:381};
+for(const id of Object.keys(SYSTEMS)){
+ const source=defaultLayout(id);
+ for(const box of [island,{x:0,y:2,width:812,height:379},{x:54,y:0,width:766,height:379}]){
+  const fitted=playLayout(source,box);
+  for(const r of [...screens(fitted),...rects(fitted)]){
+   assert.ok(r.x>=box.x-1e-6&&r.x+r.width<=box.x+box.width+1e-6,id+' '+r.id+' horizontal');
+   assert.ok(r.y>=box.y-1e-6&&r.y+r.height<=box.y+box.height+1e-6,id+' '+r.id+' vertical');
+   if(r.kind)assert.equal(hit(fitted,middle(r)).id,r.id);
+  }
+  const [main,mini]=screens(fitted);
+  assert.ok(main.height>=375,id+' should use the available height');
+  if(mini){
+   assert.ok(mini.x+mini.width<=main.x);
+   assert.equal(hit(fitted,middle(mini)).touch,true);
+   const swapped=playLayout(swapScreens(defaultLayout(id)),box);
+   assert.equal(hit(swapped,middle(screens(swapped)[0])).touch,true);
+  }
+ }
+ assert.deepEqual(source,defaultLayout(id));
+}
+const racing=defaultLayout();
+racing.screens={main:{x:174,y:12,width:500},mini:{x:19,y:11,width:139}};
+const fit=playLayout(racing,island);
+assert.equal(screens(fit)[0].height,375);
+for(const id of ['dpad','a','comboB'])assert.deepEqual(control(fit,id),control(racing,id));
+assert.deepEqual(racing.screens.main,{x:174,y:12,width:500});
+racing.screens.main={x:174,y:0,width:536};
+assert.equal(screens(playLayout(racing,island))[0].height,381);
+assert.equal(screens(playLayout(racing,{x:0,y:0,width:W,height:H}))[0].height,402);
+console.log('PASS gameplay fit: screen height, safe controls, dual display touch, unchanged profiles');

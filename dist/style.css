@@ -7,6 +7,7 @@
   --ink: #f6f5fc;
   --muted: #adacbf;
   --background: #101018;
+  --play-surface: #173544;
   --header: #101018;
   --surface: #1c1c28;
   --raised: #292938;
@@ -258,7 +259,8 @@ body.focus, body.panel {
   overscroll-behavior: none;
 }
 body:is(.focus, .panel) #appHeader, body:is(.focus, .panel) .page { display: none; }
-.canvas-wrap { position: relative; overflow: hidden; background: var(--background); aspect-ratio: 874 / 402; touch-action: none; }
+body.focus #workspace, .canvas-wrap { background: var(--play-surface); }
+.canvas-wrap { position: relative; overflow: hidden; aspect-ratio: 874 / 402; touch-action: none; }
 #board { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-user-drag: none; }
 body.panel #fpsOverlay { display: none; }
 #fpsOverlay { position: absolute; z-index: 2; top: 8px; right: 8px; padding: 4px 7px; border-radius: 6px; background: #061b24cc; color: var(--accent); font: 600 12px/1.4 ui-monospace, monospace; pointer-events: none; }
@@ -399,19 +401,20 @@ textarea { min-height: 130px; margin-top: 6px; }
   .app-bar-inner { min-height: 54px; }
   .library-empty { min-height: min(60svh, 290px); gap: 22px; }
   .console-fan { font-size: min(1.9vw, 4.5svh); }
-  /* Keep all gameplay surfaces and hit targets on one safe, scaled plane.
-     No hardcoded model widths or secondary inset inside the playing surface. */
+  /* Fit the board to the viewport. Only content that actually crosses a safe
+     edge needs to move. The editor keeps its own inset next to the panel. */
   body:is(.focus, .panel) #workspace {
     display: grid; width: 100%; height: 100%; place-items: center;
     grid-template: minmax(0,1fr) / minmax(0,1fr);
-    --edge: max(var(--game-safe-left),var(--game-safe-right));
-    padding: var(--game-safe-top) var(--edge) var(--game-safe-bottom);
-    --usable-h: calc(var(--app-height, 100svh) - var(--game-safe-top) - var(--game-safe-bottom));
   }
-  body.focus #workspace .canvas-wrap { width: min(100%, var(--usable-h) * 874 / 402); }
+  body.focus #workspace .canvas-wrap { width: min(100%, var(--app-height, 100svh) * 874 / 402); }
   body.focus #exitFocus { display: block; }
   body.panel { --tuning-width: min(52vw, max(35vw, 263px + var(--game-safe-right)), 390px); }
-  body.panel #workspace { width: calc(100% - var(--tuning-width)); padding-inline: max(8px, var(--game-safe-left)) 10px; }
+  body.panel #workspace {
+    width: calc(100% - var(--tuning-width));
+    padding: var(--game-safe-top) 10px var(--game-safe-bottom) max(8px, var(--game-safe-left));
+    --usable-h: calc(var(--app-height, 100svh) - var(--game-safe-top) - var(--game-safe-bottom));
+  }
   body.panel #workspace .canvas-wrap { width: min(100%, (var(--usable-h) - 12px) * 874 / 402); }
   body.panel #panel { display: flex; flex-direction: column; position: fixed; inset: 0 0 auto auto; height: var(--app-height, 100svh); width: var(--tuning-width); padding-top: var(--game-safe-top); background: var(--surface); border-left: 1px solid var(--border); }
   body.panel .panel-head, body.panel .panel-body { padding-right: max(14px, var(--game-safe-right) + 6px); }

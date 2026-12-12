@@ -1,19 +1,20 @@
-import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa23';
-import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa23';
-import {installViewport} from './viewport.mjs?v=0.0.1-pwa23';
-import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa23';
-import {SYSTEMS,systemOf,gameFileTypes} from './systems.mjs?v=0.0.1-pwa23';
-import {EJSEngine} from './ejs-engine.mjs?v=0.0.1-pwa23';
-import {SwitchEngine,switchAvailable} from './switch-engine.mjs?v=0.0.1-pwa23';
-import {PSPEngine} from './psp-engine.mjs?v=0.0.1-pwa23';
-import {PlayEngine} from './play-engine.mjs?v=0.0.1-pwa23';
-import {ThreeEngine} from './three-engine.mjs?v=0.0.1-pwa23';
-import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa23';
-import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa23';
-import {saveFilename,validateSave,migrateLibrary,listGames,importGame,getGame,getGameFile,removeGameROM,markPlayed,putGameRenderScale,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave,getGameSnapshot,putGameSnapshot,snapshotEntry,snapshotKey} from './library.mjs?v=0.0.1-pwa23';
-import {W,H,stickAxes,dualScreen,swapScreens,setBottomHidden,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,defaultLayout as factoryLayout,assignable,keyLabel,screenRatio,isShoulder,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa23';
+import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa24';
+import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa24';
+import {installViewport} from './viewport.mjs?v=0.0.1-pwa24';
+import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa24';
+import {SYSTEMS,systemOf,gameFileTypes} from './systems.mjs?v=0.0.1-pwa24';
+import {EJSEngine} from './ejs-engine.mjs?v=0.0.1-pwa24';
+import {SwitchEngine,switchAvailable} from './switch-engine.mjs?v=0.0.1-pwa24';
+import {PSPEngine} from './psp-engine.mjs?v=0.0.1-pwa24';
+import {PlayEngine} from './play-engine.mjs?v=0.0.1-pwa24';
+import {ThreeEngine} from './three-engine.mjs?v=0.0.1-pwa24';
+import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa24';
+import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa24';
+import {saveFilename,validateSave,migrateLibrary,listGames,importGame,getGame,getGameFile,removeGameROM,markPlayed,putGameRenderScale,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave,getGameSnapshot,putGameSnapshot,snapshotEntry,snapshotKey} from './library.mjs?v=0.0.1-pwa24';
+import {W,H,playLayout,stickAxes,dualScreen,swapScreens,setBottomHidden,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,defaultLayout as factoryLayout,assignable,keyLabel,screenRatio,isShoulder,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa24';
 const $=s=>document.querySelector(s),board=$('#board'),STORAGE='court-touch-layout-v1',controlLayers=new Map();
 let ctx=board.getContext('2d');
+const playSurface=globalThis.getComputedStyle?.(board).getPropertyValue('--play-surface').trim()||'#173544';
 // Keep backing buffers independent of Safari's animated viewport. CSS scales the canvas.
 const renderRatio=Math.min(globalThis.devicePixelRatio||1,2);
 board.width=Math.round(W*renderRatio);board.height=Math.round(H*renderRatio);
@@ -24,7 +25,10 @@ const viewport=installViewport({
  onResize:releasePointers,
  onSettled:()=>{
   orientationSettled=true;
-  if(appReady)handleOrientation();
+  if(appReady){
+   handleOrientation();
+   if(view==='game')refreshPlayLayout();
+  }
  }
 });
 if(/iPhone/i.test(navigator.userAgent||''))document.body.classList.add('iphone');
@@ -81,14 +85,41 @@ function useLayout(layout,id){
  refreshScreenButtons();
  syncControls();
 }
+// Only the part of a safe inset that reaches the canvas matters. Safari's
+// toolbars can leave margins that already clear a cutout. Measure on layout
+// changes, never in the animation loop or on each pointer move.
+let playing=state;
+function refreshPlayLayout(){
+ if(isPortrait())return;
+ controlsDirty=true;
+ playing=state;
+ const area=$('#workspace').getBoundingClientRect(),rect=board.getBoundingClientRect();
+ if(!rect.width||!rect.height)return;
+ const style=globalThis.getComputedStyle?.(board);
+ const inset=edge=>parseFloat(style?.getPropertyValue('--game-safe-'+edge))||0;
+ const left=Math.max(0,inset('left')+area.left-rect.left);
+ const right=Math.max(0,inset('right')+rect.right-area.right);
+ const top=Math.max(0,inset('top')+area.top-rect.top);
+ const bottom=Math.max(0,inset('bottom')+rect.bottom-area.bottom);
+ if(left||right||top||bottom){
+  playing=playLayout(state,{
+   x:left*W/rect.width,y:top*H/rect.height,
+   width:W-(left+right)*W/rect.width,height:H-(top+bottom)*H/rect.height
+  });
+ }
+ const fps=$('#fpsOverlay');
+ fps.style?.setProperty('right',right+8+'px');
+ fps.style?.setProperty('top',top+8+'px');
+ const menu=objectFor(playing,'menu'),button=$('#exitFocus');
+ for(const [edge,value,base]of [['left',menu.x,W],['top',menu.y,H],['width',menu.width,W],['height',menu.height,H]]){
+  button.style?.setProperty(edge,`${100*value/base}%`);
+ }
+}
 function refreshScreenButtons(){
  $('#screenActions').hidden=!dualScreen(state);
  $('#rows').textContent=state.system?'排列基础圆键':'将 ABXY 排成两行';
  $('#hideBottom').textContent=state.hideBottom?'显示下屏':'隐藏下屏';
- const menu=objectFor(state,'menu'),button=$('#exitFocus');
- for(const [edge,value,base]of [['left',menu.x,W],['top',menu.y,H],['width',menu.width,W],['height',menu.height,H]]){
-  button.style?.setProperty(edge,`${100*value/base}%`);
- }
+ if(view==='game')refreshPlayLayout();
 }
 
 function check(){const c=conflicts(state);$('#warning').hidden=!c.length;$('#warning').textContent=c.length?'触控区有重叠或越界：'+c.slice(0,4).map(([a,b])=>(names[a]||a)+' / '+(names[b]||b)).join('、')+'。画布外的部分不会响应；按键之间重叠时可调整间距。':'';return c;}
@@ -145,7 +176,7 @@ function fields(){if(selected==='dpad'){
  return state.stickMode==='floating'?[size]:[size,['padding','触控半径外扩',0,64],['x','水平位置',0,W],['y','垂直位置',0,H]];
  }
  if(isCircle(selected))return[['circleSize','圆键统一直径',24,96],['padding','触控外扩（每边）',0,32],['x','水平位置',0,W],['y','垂直位置',0,H]];
- if(['main','mini'].includes(selected))return[['width','画面宽度（等比例）',80,state.system?Math.floor(H/screenRatio(state,selected)):500],['x','水平位置',0,W],['y','垂直位置',0,H]];
+ if(['main','mini'].includes(selected))return[['width','画面宽度（等比例）',80,Math.floor(H/screenRatio(state,selected))],['x','水平位置',0,W],['y','垂直位置',0,H]];
  return [['width','按钮宽度',36,240],['height','按钮高度',24,100],['padding','触控外扩（每边）',0,30],['x','水平位置',0,W],['y','垂直位置',0,H]];}
 function fieldValue(key){return key==='circleSize'?state.circleSize:getObject()[key];}
 function setValue(key,n,min,max){const o=getObject();if(!Number.isFinite(n))return;n=Math.round(Math.max(min,Math.min(max,n)));
@@ -215,7 +246,7 @@ board.addEventListener('pointerdown',e=>{
  if(state.system&&engine.audio?.state!=='running')engine.sound();
  const floating=state.stickMode==='floating';
  if(floating)p.stick=false;
- const r=hit(state,p);
+ const r=hit(playing,p);
  if(r?.id==='menu'){openPause();return;}
  if(r?.id==='swap'){swap();return;}
  if(floating&&!r?.kind&&!r?.touch&&contains(FLOATING_STICK_ZONE,p)){
@@ -257,7 +288,7 @@ for(const type of ['pointerup','pointercancel','lostpointercapture'])board.addEv
  const p=pointers.get(e.pointerId);
  pointers.delete(e.pointerId);
  if(type==='pointerup'&&p?.toggleTarget&&view==='game'&&engine.running&&!isPortrait()&&!document.hidden){
-  const r=hit(state,{...point(e),stick:false});
+  const r=hit(playing,{...point(e),stick:false});
   if(r?.id===p.toggleTarget){
    if(!lockedControls.delete(r.id))lockedControls.set(r.id,r.inputs);
   }
@@ -310,7 +341,7 @@ function updateActive(){
  pressedControls.clear();
  let touch=null,axes;
  for(const p of pointers.values()){
-  const r=hit(state,p);
+  const r=hit(playing,p);
   if(r?.kind)pressedControls.add(r.id);
   if(r?.kind==='dpad'&&state.directionSource&&state.directionSource!=='digital')axes=stickAxes(r,p);
   if(p.toggleTarget||r?.holdToggle)continue;
@@ -350,9 +381,10 @@ function draw(){
  if(view==='game'&&engine.position&&!controlsDirty){requestAnimationFrame(draw);return;}
  controlsDirty=false;
  ctx.setTransform(board.width/W,0,0,board.height/H,0,0);
- ctx.fillStyle='#101018';
+ const layout=view==='game'?playing:state;
+ ctx.fillStyle=playSurface;
  ctx.fillRect(0,0,W,H);
- for(const s of screens(state)){round(s.x-2,s.y-2,s.width+4,s.height+4,4,'#0a0a12','#323144');ctx.fillStyle='#171726';ctx.fillRect(s.x,s.y,s.width,s.height);
+ for(const s of screens(layout)){round(s.x-2,s.y-2,s.width+4,s.height+4,4,'#0b2230','#416374');ctx.fillStyle='#102c39';ctx.fillRect(s.x,s.y,s.width,s.height);
   ctx.save();ctx.beginPath();ctx.rect(s.x,s.y,s.width,s.height);ctx.clip();
   if(engine.loaded&&layoutGameId===gameId){
    if(engine.position){
@@ -363,12 +395,12 @@ function draw(){
     ctx.drawImage(engine.screens[s.touch?1:0],s.x,s.y,s.width,s.height);
    }
   }
-  if(s.touch)for(const p of pointers.values())if(!p.toggleTarget&&contains(s,p)&&hit(state,p)?.id===s.id){ctx.strokeStyle='#b9a5ff';ctx.lineWidth=2;ctx.beginPath();ctx.arc(p.x,p.y,12,0,Math.PI*2);ctx.stroke();}ctx.restore();
+  if(s.touch)for(const p of pointers.values())if(!p.toggleTarget&&contains(s,p)&&hit(layout,p)?.id===s.id){ctx.strokeStyle='#b9a5ff';ctx.lineWidth=2;ctx.beginPath();ctx.arc(p.x,p.y,12,0,Math.PI*2);ctx.stroke();}ctx.restore();
  }
  if(view==='editor'&&state.editor.grid){ctx.strokeStyle='#c9bbff29';ctx.lineWidth=.6;ctx.beginPath();for(let x=0;x<=W;x+=state.editor.gridSize){ctx.moveTo(x,0);ctx.lineTo(x,H);}for(let y=0;y<=H;y+=state.editor.gridSize){ctx.moveTo(0,y);ctx.lineTo(W,y);}ctx.stroke();}
- const all=rects(state);
+ const all=rects(layout);
  const stickPointer=[...pointers.values()].find(p=>p.stick&&!p.ignored);
- const touchedStick=stickPointer&&hit(state,stickPointer);
+ const touchedStick=stickPointer&&hit(layout,stickPointer);
  if(state.stickMode==='floating'){
   all.shift();
   if(touchedStick)all.unshift(touchedStick);
@@ -379,7 +411,7 @@ function draw(){
    ctx.beginPath();ctx.moveTo(width,0);ctx.lineTo(width,height);ctx.stroke();ctx.setLineDash([]);
   }
  }
- for(const r of all){const mapped=r.kind==='dpad'?['up','down','left','right'].some(k=>active.has(k)):r.inputs.length>0&&r.inputs.every(k=>active.has(k));const on=pressedControls.has(r.id)||mapped;const isCombo=r.kind==='custom';const shade=r.color||(isCombo?(r.id==='comboA'?'lime':'blue'):'dark');let color=isCircle(r.id)?{dark:on?'#645f8b':'#252b48',lime:'#c4ec72',blue:'#8ad6e8'}[shade]:(on?'#645f8b':'#252b48');const ink=isCircle(r.id)&&shade!=='dark'?'#102a35':'#e9f3ed';
+ for(const r of all){const mapped=r.kind==='dpad'?['up','down','left','right'].some(k=>active.has(k)):r.inputs.length>0&&r.inputs.every(k=>active.has(k));const on=pressedControls.has(r.id)||mapped;const isCombo=r.kind==='custom';const shade=r.color||(isCombo?(r.id==='comboA'?'lime':'blue'):'dark');let color=isCircle(r.id)?{dark:on?'#5884a4':'#21475c',lime:'#c4ec72',blue:'#8ad6e8'}[shade]:(on?'#5884a4':'#21475c');const ink=isCircle(r.id)&&shade!=='dark'?'#102a35':'#e9f3ed';
   const mainContext=ctx,pad=6,ratio=board.width/W,lw=r.width+pad*2,lh=r.height+pad*2;
   let layer=controlLayers.get(r.id);if(!layer){const canvas=document.createElement('canvas');layer={canvas,context:canvas.getContext('2d')};controlLayers.set(r.id,layer);}
   const width=Math.ceil(lw*ratio),height=Math.ceil(lh*ratio);if(layer.canvas.width!==width||layer.canvas.height!==height){layer.canvas.width=width;layer.canvas.height=height;}
@@ -389,12 +421,12 @@ function draw(){
   if(layer.key!==layerKey){ctx=layer.context;ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,width,height);ctx.setTransform(width/lw,0,0,height/lh,-(r.x-pad)*width/lw,-(r.y-pad)*height/lh);
   if(r.kind==='dpad'){
    const cx=r.x+r.width/2,cy=r.y+r.height/2,R=r.width/2;
-   circle(cx,cy,R,'#1b1b2d','#8588ab');circle(cx,cy,R*.78,'#28283e','#868cba');circle(cx,cy,R*.2,'#31314a');
+   circle(cx,cy,R,'#112d3c','#a9cbd9');circle(cx,cy,R*.78,'#295469','#9fc7d8');circle(cx,cy,R*.2,'#2d566b');
    let vx=(active.has('right')?1:0)-(active.has('left')?1:0),vy=(active.has('down')?1:0)-(active.has('up')?1:0);
    if(finger){vx=(finger.x-cx)/R;vy=(finger.y-cy)/R;}const len=Math.hypot(vx,vy),factor=len?Math.min(1,len)*R*.52/len:0;
    for(const [dx,dy]of [[0,-1],[1,0],[0,1],[-1,0]])circle(cx+dx*R*.88,cy+dy*R*.88,2,'#ccc7fa');
-   circle(cx+vx*factor,cy+vy*factor+3,R*.36,'#080811');circle(cx+vx*factor,cy+vy*factor,R*.36,on?'#b9a5ff':'#575874',on?'#c4ec72':'#b4aedc');
-  }else{ctx.save();const radius=['face','custom'].includes(r.kind)?r.width/2:Math.min(r.height/2,15);round(r.x,r.y+3,r.width,r.height,radius,'#080918');round(r.x,r.y,r.width,r.height,radius,color,on?'#f6f4ff':isCombo?null:'#868cba');if(isCombo)drawCustomLabel(r,ink);else text(r.customLabel||r.label,r.x+r.width/2,r.y+r.height/2,r.kind==='face'?Math.min(26,r.width/Math.max(2,(r.customLabel||r.label).length*.65)):isShoulder(r.id)?21:12,ink,undefined,700);if(on){ctx.strokeStyle='#f6f4ff';ctx.lineWidth=2;ctx.beginPath();ctx.roundRect(r.x-2,r.y-2,r.width+4,r.height+4,radius+2);ctx.stroke();}ctx.restore();}
+   circle(cx+vx*factor,cy+vy*factor+3,R*.36,'#080811');circle(cx+vx*factor,cy+vy*factor,R*.36,on?'#b9a5ff':'#648fa4',on?'#c4ec72':'#c2e4ec');
+  }else{ctx.save();const radius=['face','custom'].includes(r.kind)?r.width/2:Math.min(r.height/2,15);round(r.x,r.y+3,r.width,r.height,radius,'#080918');round(r.x,r.y,r.width,r.height,radius,color,on?'#f6f4ff':isCombo?null:'#9fc7d8');if(isCombo)drawCustomLabel(r,ink);else text(r.customLabel||r.label,r.x+r.width/2,r.y+r.height/2,r.kind==='face'?Math.min(26,r.width/Math.max(2,(r.customLabel||r.label).length*.65)):isShoulder(r.id)?21:12,ink,undefined,700);if(on){ctx.strokeStyle='#f6f4ff';ctx.lineWidth=2;ctx.beginPath();ctx.roundRect(r.x-2,r.y-2,r.width+4,r.height+4,radius+2);ctx.stroke();}ctx.restore();}
   if(r.holdToggle)drawHoldIndicator(r,ink,locked);
   layer.key=layerKey;}
   ctx=mainContext;ctx.save();ctx.globalAlpha=state.controlsOpacity/100;ctx.drawImage(layer.canvas,r.x-pad,r.y-pad,lw,lh);ctx.restore();
@@ -421,6 +453,7 @@ function showView(next){
  $('#appHeader').hidden=game||editor;
  document.body.classList[game?'add':'remove']('focus');
  document.body.classList[editor?'add':'remove']('panel');
+ if(game)refreshPlayLayout();
  $('#homeBack').hidden=view==='library';
  $('#chooseROM').hidden=view!=='library';
  $('#openSettings').hidden=view!=='library';
@@ -1128,7 +1161,7 @@ document.addEventListener('visibilitychange',()=>{
  else returnFromBackground();
 });
 window.addEventListener('pageshow',e=>{if(e.persisted)returnFromBackground();});
-const BUILD='0.0.1-pwa23';
+const BUILD='0.0.1-pwa24';
 let swRegistration,allowUpdateReload=false;
 function askWorker(worker,message){return new Promise((resolve,reject)=>{if(!worker){reject(Error('离线服务尚未准备好'));return;}const channel=new MessageChannel(),timer=setTimeout(()=>{channel.port1.close();reject(Error('离线服务响应超时'));},30000);channel.port1.onmessage=({data})=>{clearTimeout(timer);channel.port1.close();resolve(data);};worker.postMessage(message,[channel.port2]);});}
 async function registration(){if(!('serviceWorker' in navigator))throw Error('此浏览器不支持离线缓存');return swRegistration||=await navigator.serviceWorker.register('sw.js',{updateViaCache:'none'});}

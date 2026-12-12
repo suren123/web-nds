@@ -111,6 +111,69 @@ export function rects(s){
 export function screens(s){
  return Object.entries(s.screens).map(([id,r])=>({id,...r,height:r.width*screenRatio(s,id),touch:touchScreen(s,id)})).filter(r=>!s.hideBottom||!r.touch);
 }
+
+// Keep thumb positions and game pixels independent of the wide shoulder row.
+// Work on derived rectangles only. Edits, exports and SWAP use the original profile.
+function fitGroup(items,box){
+ if(!items.length)return;
+ const left=Math.min(...items.map(r=>r.x)),top=Math.min(...items.map(r=>r.y));
+ const width=Math.max(...items.map(r=>r.x+r.width))-left;
+ const height=Math.max(...items.map(r=>r.y+r.height))-top;
+ const scale=Math.min(1,box.width/width,box.height/height);
+ const x=Math.max(box.x,Math.min(left+width*(1-scale)/2,box.x+box.width-width*scale));
+ const y=Math.max(box.y,Math.min(top+height*(1-scale)/2,box.y+box.height-height*scale));
+ for(const r of items){
+  r.x=x+(r.x-left)*scale;
+  r.y=y+(r.y-top)*scale;
+  r.width*=scale;
+  r.height*=scale;
+  if(r.padding)r.padding*=scale;
+ }
+}
+
+function fitScreens(items,box){
+ const main=items.find(r=>r.id==='main'),mini=items.find(r=>r.id==='mini');
+ if(!main||!mini)return fitGroup(items,box);
+ const left=mini.x+mini.width<=main.x;
+ if(!left&&main.x+main.width>mini.x)return fitGroup(items,box);
+ // For side-by-side displays spend the empty gap before moving the main view.
+ // Reserve enough space for a usable touch screen on unusually narrow layouts.
+ const gap=Math.min(6,box.width/8,left?main.x-mini.x-mini.width:mini.x-main.x-main.width);
+ const reserved=Math.min(mini.width,box.width/8);
+ fitGroup([main],{...box,width:box.width-reserved-gap,x:box.x+(left?reserved+gap:0)});
+ const miniWidth=Math.min(mini.width,box.width-main.width-gap);
+ if(left)main.x=Math.max(main.x,box.x+miniWidth+gap);
+ else main.x=Math.min(main.x,box.x+box.width-miniWidth-gap-main.width);
+ const x=left?box.x:main.x+main.width+gap;
+ fitGroup([mini],{...box,x,width:(left?main.x-gap:box.x+box.width)-x});
+}
+
+export function playLayout(s,box){
+ if(box.width<=0||box.height<=0||box.width>=W&&box.height>=H)return s;
+ const displays=screens(s),originals=rects(s);
+ fitScreens(displays,box);
+ const fixed=r=>r.kind!=='dpad'||s.stickMode!=='floating';
+ const controls=originals.map(r=>({...r}));
+ const row=controls.filter(r=>r.kind==='button');
+ const thumbs=controls.filter(r=>r.kind!=='button'&&fixed(r));
+ fitGroup(row,box);
+ fitGroup(thumbs,box);
+ // Very dense custom layouts may not have room to move each group separately.
+ const before=new Map(originals.map(r=>[r.id,expanded(r)]));
+ if(row.some(a=>thumbs.some(b=>overlap(expanded(a),expanded(b))&&
+   !overlap(before.get(a.id),before.get(b.id))))){
+  controls.forEach((r,i)=>Object.assign(r,originals[i]));
+  fitGroup(controls.filter(fixed),box);
+ }
+ const fitted=clone(s);
+ for(const r of displays)Object.assign(fitted.screens[r.id],{x:r.x,y:r.y,width:r.width});
+ const byId=new Map(controls.map(r=>[r.id,r]));
+ for(const obj of [fitted.dpad,...fitted.faces,...fitted.buttons]){
+  const {x,y,width,height,padding}=byId.get(obj.id??'dpad');
+  Object.assign(obj,{x,y,padding},'size' in obj?{size:width}:{width,height});
+ }
+ return fitted;
+}
 export const expanded=r=>({x:r.x-r.padding,y:r.y-r.padding,width:r.width+2*r.padding,height:r.height+2*r.padding,shape:['dpad','face','custom'].includes(r.kind)?'circle':'rect'});
 export const contains=(r,p)=>r.shape==='circle'?Math.hypot(p.x-r.x-r.width/2,p.y-r.y-r.height/2)<=r.width/2:p.x>=r.x&&p.y>=r.y&&p.x<r.x+r.width&&p.y<r.y+r.height;
 export function overlap(a,b){if(a.shape==='circle'&&b.shape==='circle')return Math.hypot(a.x+a.width/2-b.x-b.width/2,a.y+a.height/2-b.y-b.height/2)<(a.width+b.width)/2;if(a.shape==='circle'||b.shape==='circle'){const c=a.shape==='circle'?a:b,r=c===a?b:a,cx=c.x+c.width/2,cy=c.y+c.height/2;return Math.hypot(cx-Math.max(r.x,Math.min(cx,r.x+r.width)),cy-Math.max(r.y,Math.min(cy,r.y+r.height)))<c.width/2;}return Math.min(a.x+a.width,b.x+b.width)-Math.max(a.x,b.x)>0.01&&Math.min(a.y+a.height,b.y+b.height)-Math.max(a.y,b.y)>0.01;}
