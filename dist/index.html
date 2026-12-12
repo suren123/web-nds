@@ -3,13 +3,14 @@
 <head>
  <meta charset="UTF-8">
  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
- <meta name="theme-color" content="#102a35">
+ <meta name="theme-color" content="#101018">
  <meta name="apple-mobile-web-app-capable" content="yes">
- <meta name="apple-mobile-web-app-title" content="Web NDS">
- <title>Web NDS</title>
- <meta name="description" content="支持 NDS、GBA、PS1 等平台和逐游戏触控布局的网页模拟器。">
- <link rel="stylesheet" href="style.css?v=0.0.1-pwa22">
+ <meta name="apple-mobile-web-app-title" content="Web Arcade">
+ <title>Web Arcade</title>
+ <meta name="description" content="支持多平台游戏、独立触控布局和本地存档的网页模拟器。">
+ <link rel="stylesheet" href="style.css?v=0.0.1-pwa23">
  <link rel="manifest" href="manifest.webmanifest">
+ <link rel="icon" href="icon-192.png">
  <link rel="apple-touch-icon" href="icon-192.png">
 </head>
 <body>
@@ -19,8 +20,8 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg>
    </button>
    <div class="app-brand">
-    <svg class="app-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="9" rx="2"/><path d="M5 15h14l2 4a1 1 0 0 1-1 2H4a1 1 0 0 1-1-2l2-4Z"/></svg>
-    <h1 id="pageTitle" tabindex="-1">Web NDS</h1>
+    <svg class="app-mark" viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M11 8c-4.5 0-6.3 3.5-7.6 9.4C2 23.8 2 28 5.5 28c3.3 0 5.2-5 7.7-5h9.6c2.5 0 4.4 5 7.7 5 3.5 0 3.5-4.2 2.1-10.6C31.3 11.5 29.5 8 25 8h-3c-1.3 0-2.4.8-4 .8S15.3 8 14 8zm-1 4.6h2.4V15h2.4v2.4h-2.4v2.4H10v-2.4H7.6V15H10zm15.8-.6a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 1 0 0-3.5zm-3.6 4a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 1 0 0-3.5z"/></svg>
+    <h1 id="pageTitle" tabindex="-1">Web Arcade</h1>
    </div>
    <div class="bar-actions">
     <button id="chooseROM" class="icon-button" type="button" aria-label="导入游戏" title="导入游戏">
@@ -38,22 +39,26 @@
   <p id="libraryStatus" class="notice" role="status"></p>
   <nav id="systemFilter" aria-label="筛选游戏平台" hidden></nav>
   <section id="libraryEmpty" class="library-empty" hidden>
-   <div class="empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="9" rx="2"/><path d="M5 15h14l2 4a1 1 0 0 1-1 2H4a1 1 0 0 1-1-2Z"/></svg></div>
-   <button id="importEmpty" class="primary" type="button">导入游戏</button>
+   <div class="console-fan" aria-hidden="true">
+    <span class="game-cover" data-system="gba"><img src="consoles/gba.webp" alt=""></span>
+    <span class="game-cover" data-system="psp"><img src="consoles/psp.webp" alt=""></span>
+    <span class="game-cover" data-system="nds"><img src="consoles/nds.webp" alt=""></span>
+   </div>
+   <button id="importEmpty" class="primary" type="button"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>导入游戏</button>
   </section>
   <section id="recentCard" class="recent-card" aria-labelledby="recentHeading" hidden>
-   <h2 id="recentHeading">最近游玩</h2>
+   <h2 id="recentHeading"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l3 2"/></svg>最近游玩</h2>
    <div class="recent-content">
     <div id="recentCover" class="game-cover" aria-hidden="true"></div>
     <div class="recent-content-main">
      <span class="platform-name" id="recentSystem"></span>
      <strong id="recentTitle" class="recent-title"></strong>
-     <button id="recentROM" class="primary" type="button">继续上次</button>
+     <button id="recentROM" class="primary" type="button"><svg class="symbol triangle" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5.5a1 1 0 0 1 1.55-.83l10 6.5a1 1 0 0 1 0 1.66l-10 6.5A1 1 0 0 1 7 18.5Z"/></svg><span id="recentAction">继续上次</span></button>
     </div>
    </div>
   </section>
   <section class="game-shelf" aria-labelledby="shelfHeading">
-   <h2 id="shelfHeading">我的游戏</h2>
+   <h2 id="shelfHeading">我的游戏<span id="gameCount"></span></h2>
    <div id="gameGrid" class="game-grid"></div>
   </section>
  </main>
@@ -63,13 +68,13 @@
   <div class="detail-content">
    <p id="detailSystem" class="platform-name"></p>
    <h2 id="detailTitle" class="detail-title"></h2>
-   <button id="playGame" class="primary wide play-button" type="button"><span aria-hidden="true">▶</span> 继续游戏</button>
+   <button id="playGame" class="primary wide play-button" type="button"><svg class="symbol triangle" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5.5a1 1 0 0 1 1.55-.83l10 6.5a1 1 0 0 1 0 1.66l-10 6.5A1 1 0 0 1 7 18.5Z"/></svg><span id="playLabel">继续游戏</span></button>
    <p id="detailStatus" class="notice" role="status"></p>
    <div class="action-stack">
-    <button id="readSave" class="action-row" type="button">读取存档</button>
-    <button id="viewSaves" class="action-row" type="button">查看存档</button>
-    <button id="open" class="action-row" type="button">按键设置</button>
-    <label id="detailScaleRow" class="switch-row render-scale-row">渲染分辨率
+    <button id="readSave" class="action-row" type="button"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>读取存档</button>
+    <button id="viewSaves" class="action-row" type="button"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18"/></svg>查看存档</button>
+    <button id="open" class="action-row" type="button"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m5 0h8M3 17h11m5 0h2M8 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0M14 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0"/></svg>按键设置</button>
+    <label id="detailScaleRow" class="switch-row render-scale-row"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v14H3ZM8 21h8M6 10V7h3m9 5v3h-3"/></svg>渲染分辨率
      <select id="detailRenderScale"><option value="1">原生 (1×)</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
     </label>
    </div>
@@ -98,23 +103,23 @@
   <section class="settings-group" aria-labelledby="playSettingsHeading">
    <h2 id="playSettingsHeading">游玩</h2>
    <div class="action-stack">
-    <label class="switch-row">静音<input id="mute" type="checkbox" role="switch"></label>
-    <label class="switch-row">显示 FPS<input id="showFPS" type="checkbox" role="switch"></label>
+    <label class="switch-row"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4 6 9H3v6h3l5 5zM16 9l6 6m-6 0 6-6"/></svg>静音<input id="mute" type="checkbox" role="switch"></label>
+    <label class="switch-row"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17v-3m5 3V9m5 8V5m5 12V8M3 21h18"/></svg>显示 FPS<input id="showFPS" type="checkbox" role="switch"></label>
    </div>
   </section>
   <section class="settings-group" aria-labelledby="touchSettingsHeading">
    <h2 id="touchSettingsHeading">触控</h2>
    <div class="action-stack">
-    <label class="switch-row platform-row">游戏平台<select id="layoutSystem"></select></label>
-    <button id="defaultLayout" class="action-row" type="button">新游戏默认布局</button>
+    <label class="switch-row platform-row"><img id="platformPhoto" src="consoles/nds.webp" alt="">游戏平台<select id="layoutSystem"></select></label>
+    <button id="defaultLayout" class="action-row" type="button"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2M6 10h4M8 8v4m6 0h.5m2.5-3h.5M9 16h6"/></svg><span id="defaultLayoutLabel">新游戏默认布局</span></button>
     <button id="restoreOriginalLayout" class="action-row" type="button" hidden>导入正式版 NDS 布局</button>
    </div>
   </section>
   <section class="settings-group data-settings" aria-labelledby="dataSettingsHeading">
    <h2 id="dataSettingsHeading">应用与数据</h2>
    <div class="action-stack">
-    <button id="updateApp" class="action-row" type="button">检查更新</button>
-    <button id="checkOffline" class="action-row" type="button">检查应用文件</button>
+    <button id="updateApp" class="action-row" type="button"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 9a8 8 0 1 0 0 6M20 4v5h-5"/></svg>检查更新</button>
+    <button id="checkOffline" class="action-row" type="button"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v7q0 6 8 10 8-4 8-10V5zM8 12l3 3 5-6"/></svg>检查应用文件</button>
    </div>
    <p id="offlineStatus" class="notice" role="status"></p>
    <details class="data-details">
@@ -134,13 +139,14 @@
    </details>
    <details class="data-details">
     <summary>支持的游戏格式</summary>
-    <p>NDS · .nds<br>GBA · .gba<br>GB / GBC · .gb / .gbc<br>FC · .nes<br>SFC · .sfc / .smc<br>MD · .md / .gen / .smd<br>PS1（实验） · 单碟 .chd / .pbp / PS-X EXE</p>
+    <ul id="supportedFormats"></ul>
    </details>
    <details class="data-details">
-    <summary>关于 Web NDS</summary>
-    <p>Web NDS 0.0.1 · pwa22</p>
+    <summary>关于 Web Arcade</summary>
+    <p>Web Arcade 0.0.1 · pwa23</p>
     <p><a href="https://github.com/EmulatorJS/EmulatorJS/tree/v4.2.3" target="_blank" rel="noopener noreferrer">EmulatorJS 4.2.3 · GPLv3</a></p>
     <p><a href="core/NOTICE.html" target="_blank" rel="noopener">内核来源与开源许可</a></p>
+    <p><a href="consoles/CREDITS.html" target="_blank" rel="noopener">主机照片来源</a></p>
    </details>
   </section>
  </main>
@@ -164,6 +170,10 @@
     <option value="fixed">固定摇杆</option>
     <option value="floating">浮动摇杆</option>
    </select>
+   <div id="directionOptions" hidden>
+    <label class="select-label" for="directionSource">摇杆输出</label>
+    <select id="directionSource"><option value="both">方向键和模拟摇杆</option><option value="analog">仅模拟摇杆</option><option value="digital">仅方向键</option></select>
+   </div>
    <label class="select-label sr-only" for="selected">当前按键</label>
    <select id="selected"></select>
    <div id="controls"></div>
@@ -225,7 +235,7 @@
    <div class="action-stack">
     <button id="saveSnapshot" class="action-row" type="button">保存快照</button>
     <button id="pauseControls" class="action-row" type="button">调整触控</button>
-    <label id="pauseScaleRow" class="switch-row render-scale-row">渲染分辨率
+    <label id="pauseScaleRow" class="switch-row render-scale-row"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v14H3ZM8 21h8M6 10V7h3m9 5v3h-3"/></svg>渲染分辨率
      <select id="pauseRenderScale"><option value="1">原生 (1×)</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
     </label>
     <button id="pauseMute" class="action-row" type="button" aria-pressed="false">静音</button>
@@ -249,6 +259,6 @@
   </div>
  </dialog>
  <div id="toast" role="status"></div>
- <script type="module" src="app.mjs?v=0.0.1-pwa22"></script>
+ <script type="module" src="app.mjs?v=0.0.1-pwa23"></script>
 </body>
 </html>

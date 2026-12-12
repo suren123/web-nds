@@ -1,10 +1,16 @@
-# Web NDS 0.0.1
+# Web Arcade 0.0.1
 
-可离线使用的多平台网页模拟器，针对 iPhone 横屏触控设计。NDS 沿用原来的 DeSmuME-wasm。其他主机通过 EmulatorJS 4.2.3 按需载入内核。
+[打开 Web Arcade 测试版](https://suren123.github.io/web-nds/beta/) · [正式版 Web NDS](https://suren123.github.io/web-nds/)
+
+针对 iPhone 横屏触控设计的多平台网页模拟器。游戏库和设置支持横竖屏，游戏及按键编辑使用横屏。网页会依据浏览器安全区避开灵动岛、刘海、圆角和底部手势条。应用沿用原有的存储标识，测试版和正式版的游戏、存档、快照及布局分开保存。
+
+[游戏库、详情与设置](docs/Web-Arcade.png) · [横屏游玩与按键设置](docs/Web-Arcade-Play.png)
+
+设计图使用模拟设备边框、示例游戏名和原创的静态赛车画面。主机照片的来源与许可见 [摄影清单](dist/consoles/CREDITS.html)。
 
 ## 平台与操作
 
-点击游戏库右上角「＋」导入本地文件。应用按扩展名识别平台，有多个平台时显示筛选栏。使用解压后的游戏文件。
+点击游戏库右上角「＋」导入本地文件。应用会根据扩展名及文件头识别平台，自动区分不同主机的 ISO、PBP 和 ELF，有多个平台时显示筛选栏。使用解压后的游戏文件。
 
 | 主机 | 可导入的文件 | 内核 | 导出存档 |
 |---|---|---|---|
@@ -15,20 +21,30 @@
 | SFC | .sfc、.smc | Snes9x | .srm |
 | MD | .md、.gen、.smd | Genesis Plus GX | .srm |
 | PS1（实验） | 单碟 .chd、单碟 PSISOIMG .pbp、PS-X EXE | PCSX ReARMed | .srm，128 KiB 记忆卡 |
+| PSP（实验） | .iso、.cso、.pbp、.elf | PPSSPP 1.20.4-wasm | 本应用的 .zip 记忆棒备份 |
+| PS2（实验） | 带 BOOT2 的 .iso、.elf | Play! | 本应用的 .playcard 记忆卡备份 |
+| 3DS（实验） | 未加密 .3ds、.cci、.cxi、.app 或 .3dsx 自制程序 | Azahar / GAEMBOY | .3dssav 虚拟 SD 和 NAND |
+| Switch（仅自制程序） | .nro，最大 64 MiB | Eden Web | 暂无 |
+
+PSP、PS2 只能从游戏内存档重新启动，不提供即时快照。3DS 支持本机快照。PSP 的存档 ZIP 仅用于恢复本应用导出的记忆棒数据，导入游戏仍需先解压。Switch 需要 WebGPU、WebAssembly Memory64、共享内存和离屏画布，缺少必要 API 的浏览器会隐藏入口。暂不支持 XCI、NSP、游戏密钥和系统固件。当前 Eden 构建连接 2 号虚拟手柄，只读取 1 号手柄的程序可能无法操作。
+
+实验内核首次启动需要联网，静态托管下首次开启多线程时可能自动重载一次。请在支持跨源隔离的浏览器中直接打开测试网址。只在首次选择相应平台时加载其内核。PSP 会把游戏文件读入内存。PS2 按需读取 ISO 扇区。3DS 按需读取文件块，启动时申请 1 GiB 共享内存。iOS 可能回收内存占用过高的网页，建议先用小文件测试并经常在游戏里保存。
 
 - 在「设置 → 触控 → 游戏平台」选择主机，点下方按钮编辑该平台的默认布局。新导入的游戏复制这份模板。调整模板后，已导入的游戏保留自己的配置。在游戏的按键设置中点「套用默认布局」可主动应用新模板。
-- GBA 使用 3:2 单屏，自带 L+R+A 和 L+R+B。PS1 显示 ○、×、△、□ 及 L1、R1、L2、R2。方向摇杆输出八方向数字信号。换屏、下屏触控、3D 渲染分辨率仅适用于 NDS。
-- 初次启动新平台需联网从 [EmulatorJS 发行站](https://cdn.emulatorjs.org/4.2.3/data/) 获取框架、解包器和对应内核。只请求固定的组件地址，游戏文件和存档留在本机。下载成功并写入缓存后可离线重开。清除站点数据会同时删除缓存和游戏数据，建议定期导出备份。
-- PS1 采用内置 HLE，部分游戏可能无法运行。暂不支持 BIN/CUE、多碟切换和 PSP 的 PBP。镜像需读入内存，大文件可能触发 iOS 的内存限制。建议先用较小的单碟 CHD 试运行。
+- GBA 使用 3:2 单屏，自带 L+R+A 和 L+R+B。PS1 显示 ○、×、△、□ 及 L1、R1、L2、R2。PSP、PS2、3DS 和 Switch 的摇杆可选择方向键、模拟摇杆或同时输出。Play! 通过按键模拟八方向。NDS 和 3DS 可交换两屏、隐藏或触控下屏。可选的 3D 渲染分辨率适用于 NDS。
+- GBA、GB、GBC、FC、SFC、MD 和 PS1 初次启动需联网从 [EmulatorJS 发行站](https://cdn.emulatorjs.org/4.2.3/data/) 获取框架、解包器和对应内核。只请求固定的组件地址，游戏文件和存档留在本机。下载成功并写入缓存后可离线重开。清除站点数据会同时删除缓存和游戏数据，建议定期导出备份。
+- PS1 采用内置 HLE，部分游戏可能无法运行。暂不支持 BIN/CUE 和多碟切换。镜像需读入内存，大文件可能触发 iOS 的内存限制。建议先用较小的单碟 CHD 试运行。
 - 每个平台按内核格式保存游戏内存档。快照仅供同一游戏和兼容内核恢复。本机备份包含游戏内存档、各平台默认布局和逐游戏布局，游戏文件和即时快照需另外保留在原设备。
 
 ## 性能与测试
 
-EmulatorJS 使用 GameManager、WebAssembly 内核和独立 WebGL 画布。触控层叠加在画布上，游戏中静止按键不用逐帧重画。WebGL 显示无法证明游戏内部的 3D 已由 GPU 渲染。NDS 继续使用原有的 Worker、双屏显示和软件 3D 渲染。FPS 浮层按浏览器刷新时观察到的新帧计数，不统计重复画面刷新。
+EmulatorJS 使用 GameManager、WebAssembly 内核和独立 WebGL 画布。触控层叠加在画布上，游戏中静止按键不用逐帧重画。WebGL 显示无法证明游戏内部的 3D 已由 GPU 渲染。NDS 继续使用原有的 Worker、双屏显示和软件 3D 渲染。FPS 浮层按各内核上报的新帧计数，PSP 统计完成的主循环回调，可能包含游戏内部的重复画面。
 
 - `python3 tests/browser-systems.py` 用自行生成的各平台程序验证画面、按键、静音恢复、存档、快照、离线启动及跨平台切换。需安装 Playwright、Pillow 和 Chromium。设置 `WEBKIT=1` 可使用 Playwright WebKit。测试使用临时持久化浏览器配置，WebKit 私密浏览模式可能拒绝存储游戏文件。
 - 设置 `EJS_ASSET_DIR` 指向 4.2.3 的 data 目录，可用预先下载的真实组件运行集成测试。默认从发行站获取。设置 `BENCHMARK_SECONDS=20` 会额外采集 GBA 和 PS1 自制程序的帧间隔，涵盖周期快照。
-- PSP 和 PS2 尚未接入游戏库。Play! 的独立 [PS2 启动实验](tests/ps2-lab/README.md) 仅验证跨源隔离和自制程序绘制。桌面浏览器测试无法预测 iPhone 上的游戏表现。
+- `python3 tests/browser-safe-area.py` 通过模拟不同的 CSS 安全区与工具栏高度检查布局、触控和旋转。可设置 `WEBKIT=1`。
+- `python3 -B tests/browser-modern.py` 使用 PS2 ISO 与 3DSX 自制程序检查首次启动隔离、双屏、切后台和离线恢复。PSP、PS2、3DS 和 Switch 适配器的单项测试在 `tests/*-lab/`。Switch 图形输入用例需安装 devkitPro 的 switch-dev。
+- 网页版 PPSSPP 使用 WebGL 2，3DS 优先使用工作线程里的 WebGL 2 并提供软件回退。Eden 使用 WebGPU。桌面自制程序的测试结果不能代表商业游戏兼容性、iPhone 内存占用和持续帧率。
 
 ## 开发
 
@@ -36,6 +52,7 @@ EmulatorJS 使用 GameManager、WebAssembly 内核和独立 WebGL 画布。触�
 
 - `npm install`：安装测试用依赖（应用运行不依赖 npm）。
 - `npm test`：运行布局、UI 输入桥接、Canvas 渲染和离线缓存检查。
+- `python3 scripts/prepare-play.py` 下载 Play! 的官方发布文件和许可，核对固定哈希后放入 `dist/play/`，仅使用 PS2 时需要。
 - `npm run dev`：本地开发服务器，访问 http://localhost:4173。
 - `npm run package`：更新开源网页源码下载包。
 
@@ -61,7 +78,7 @@ EmulatorJS 使用 GameManager、WebAssembly 内核和独立 WebGL 画布。触�
 
 当前网址：https://suren123.github.io/web-nds/
 
-原测试入口：https://suren123.github.io/web-nds/beta/ 。该入口保留独立的离线缓存、ROM、存档和按键配置，可与正式版分别添加到主屏幕。
+多平台测试入口：https://suren123.github.io/web-nds/beta/ 。该入口保留独立的离线缓存、ROM、存档和按键配置，可与正式版分别添加到主屏幕。
 
 ## 许可与验证范围
 
@@ -70,7 +87,7 @@ EmulatorJS 使用 GameManager、WebAssembly 内核和独立 WebGL 画布。触�
 ## 触控编辑器
 
 - 点游戏卡片打开详情，可继续游戏、读取或查看游戏内存档，以及调整这款游戏的按键。
-- 「继续游戏」优先恢复最近的快照。「读取存档」从游戏内 `.dsv` 存档启动。暂停菜单的「保存快照」、返回游戏库和切后台都会保存当前运行状态。
+- 有快照能力的内核在「继续游戏」时优先恢复最近的快照。「读取存档」使用游戏内存档启动。暂停菜单的「保存快照」、返回游戏库和切后台都会尝试保存。系统立即冻结网页时，最近一次写入可能来不及完成。
 - NDS 的「渲染分辨率」可在游戏详情和暂停菜单选择原生、1.5× 或 2×，设置按游戏保存。使用 3D 的画面会从内核输出更细的像素，纯 2D 的画面保持原生输出。
 - 圆键和自定义组合键可开启「持续按住」。游玩时点一次锁定输入，再点一次释放。切到后台、暂停或离开游戏会释放锁定，按键选项随布局保存。
 - 游玩和触控编辑使用横屏。编辑时按住画面上的按键即可拖动，触控范围始终可见。编辑完成后从原入口返回。

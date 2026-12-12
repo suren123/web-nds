@@ -37,7 +37,7 @@ function harness(){
  assert.equal((await h.status()).ready,true);assert.equal((await h.status()).version,version);
  await h.event('activate');assert.equal(h.claimCount,1);assert.ok(h.cacheMap.has('court-nds-offline-old'));assert.equal(h.clientMessages[0].type,'VERSION_ACTIVATED');
  h.setNetwork(false);
- for(const route of ['', 'index.html','update.html?v=new-online-version']){const response=await h.fetchResponse(route,'navigate');assert.equal(response.status,200);assert.match(await response.text(),/Web NDS/);}
+ for(const route of ['', 'index.html','update.html?v=new-online-version']){const response=await h.fetchResponse(route,'navigate');assert.equal(response.status,200);assert.equal(response.headers.get('Cross-Origin-Opener-Policy'),'same-origin');assert.equal(response.headers.get('Cross-Origin-Embedder-Policy'),'require-corp');assert.match(await response.text(),/Web Arcade/);}
  for(const a of manifest.assets){const response=await h.fetchResponse(a.url);assert.equal(response.status,200);assert.equal(hash(Buffer.from(await response.arrayBuffer())),a.sha256);}
  assert.equal(await(await h.fetchResponse('app.mjs?v=older-release')).text(),'old-module','old clients keep exact old assets');
  assert.equal((await h.fetchResponse('emulator.mjs?v=uncached-old-release')).status,503,'never substitute current network bytes for an old-version URL');

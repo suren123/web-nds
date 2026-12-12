@@ -1,6 +1,9 @@
-import {dbEntries, dbGet, dbMutate, dbPut, legacyRomIdentity, romIdentity} from './storage.mjs?v=0.0.1-pwa22';
-import {defaultLayout, validState} from './layout.mjs?v=0.0.1-pwa22';
-import {SYSTEMS} from './systems.mjs?v=0.0.1-pwa22';
+import {isPSPSave} from './psp-save.mjs?v=0.0.1-pwa23';
+import {isThreeSave} from './three-assets.mjs?v=0.0.1-pwa23';
+import {validatePlaySave} from './play-engine.mjs?v=0.0.1-pwa23';
+import {dbEntries, dbGet, dbMutate, dbPut, legacyRomIdentity, romIdentity} from './storage.mjs?v=0.0.1-pwa23';
+import {defaultLayout, validState} from './layout.mjs?v=0.0.1-pwa23';
+import {SYSTEMS} from './systems.mjs?v=0.0.1-pwa23';
 
 const extraSystems = Object.keys(SYSTEMS).filter(system => system !== 'nds').join('|');
 export const GAME_ID = new RegExp('^(?:(' + extraSystems + ')-)?sha256-[a-f0-9]{64}-[0-9]+$');
@@ -198,7 +201,7 @@ const snapshotFormat = id => SYSTEMS[systemForId(id)].snapshotFormat;
 
 function validSnapshot(id, bytes) {
  return GAME_ID.test(id) && bytes instanceof Uint8Array &&
-  bytes.length >= 32 && bytes.length <= 32 * 1024 * 1024;
+  bytes.length >= 32 && bytes.length <= (SYSTEMS[systemForId(id)].maxSnapshot || 32 * 1024 * 1024);
 }
 
 export async function getGameSnapshot(id) {
@@ -227,7 +230,7 @@ export function saveFilename(id, name) {
 // Older NDS backups also contain opaque, footerless battery data, accepted only
 // by the legacy restore path in data-manager.
 export function validateSave(id, bytes) {
- if (!GAME_ID.test(id) || !(bytes instanceof Uint8Array) || !bytes.length || bytes.length > 16777216) return false;
+ if (!GAME_ID.test(id) || !(bytes instanceof Uint8Array) || !bytes.length || bytes.length > (SYSTEMS[systemForId(id)].maxSave || 16777216)) return false;
  switch (systemForId(id)) {
   case 'nds': {
    if (bytes.length <= 40) return false;
@@ -236,6 +239,10 @@ export function validateSave(id, bytes) {
    return new TextDecoder().decode(bytes.subarray(-16)) === '|-DESMUME SAVE-|' &&
     footer.getUint32(20, true) === 0 && written > 0 && written <= padded && padded <= bytes.length - 40;
   }
+  case 'psp': return isPSPSave(bytes);
+  case 'ps2': return validatePlaySave(bytes);
+  case '3ds': return isThreeSave(bytes);
+  case 'switch': return false;
   case 'psx': return bytes.length === 128 * 1024; // One raw PS1 memory card.
   case 'gba': return [512, 8192, 32768, 65536, 131072].includes(bytes.length);
   // Other libretro save RAM sizes depend on the cartridge mapper.

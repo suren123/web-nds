@@ -1,5 +1,5 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>模拟器来源与许可</title><style>body{max-width:760px;padding:30px;margin:auto;background:#102a35;color:#e9f3ed;font:16px/1.8 system-ui}a{color:#c4ec72}</style><h1>模拟器来源与许可</h1><p>Web NDS 使用 <a href="https://github.com/44670/desmume-wasm">44670 的 DeSmuME-wasm</a>，源自 DeSmuME，采用 GNU GPL v2 许可。本网站以 <a href="https://github.com/NotImplementedLife/desmume-wasm/releases/tag/build-wasm">NotImplementedLife 的 build-wasm 源码</a> 为基础重新构建，增加了即时快照和可调 3D 渲染分辨率接口，并修复快照载入时的存档缓冲区和卡槽检查。</p><p>本网站新增的布局调校、模拟器适配、存档与离线功能亦按 GPL v2 提供。游戏文件由用户从本地导入，本站不包含商业游戏文件。</p><ul><li><a href="LICENSE.txt">GNU GPL v2 完整许可</a></li><li><a href="source.tar.gz" download>DeSmuME-wasm 内核源代码归档</a></li><li><a href="../court-app-source.zip" download>Web NDS 网页与适配代码</a></li></ul><p>内核源码构建说明位于 BUILD_WEB_NDS.md。构建需要 Emscripten。网页代码不需要构建工具；部署在 HTTPS 或 localhost 后可注册离线缓存。</p><h2>按需下载的内核</h2>
-<p>其他平台使用 <a href="https://github.com/EmulatorJS/EmulatorJS/tree/v4.2.3">EmulatorJS 4.2.3</a>（Ethan O’Brien 等，GPL v3 或更新版本）。浏览器从<a href="https://cdn.emulatorjs.org/4.2.3/data/">上游发行目录</a>下载组件，校验 SHA-256 后缓存。本站不提供这些内核的二进制副本。</p>
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>模拟器来源与许可</title><style>body{max-width:760px;padding:30px;margin:auto;background:#101018;color:#e9f3ed;font:16px/1.8 system-ui}a{color:#b9a5ff}</style><h1>模拟器来源与许可</h1><p>Web Arcade 使用 <a href="https://github.com/44670/desmume-wasm">44670 的 DeSmuME-wasm</a>，源自 DeSmuME，采用 GNU GPL v2 许可。本网站以 <a href="https://github.com/NotImplementedLife/desmume-wasm/releases/tag/build-wasm">NotImplementedLife 的 build-wasm 源码</a> 为基础重新构建，增加了即时快照和可调 3D 渲染分辨率接口，并修复快照载入时的存档缓冲区和卡槽检查。</p><p>本网站新增的布局调校、模拟器适配、存档与离线功能亦按 GPL v2 提供。游戏文件由用户从本地导入，本站不包含商业游戏文件。</p><ul><li><a href="LICENSE.txt">GNU GPL v2 完整许可</a></li><li><a href="source.tar.gz" download>DeSmuME-wasm 内核源代码归档</a></li><li><a href="../court-app-source.zip" download>Web Arcade 网页与适配代码</a></li></ul><p>内核源码构建说明位于 BUILD_WEB_NDS.md。构建需要 Emscripten。网页代码不需要构建工具；部署在 HTTPS 或 localhost 后可注册离线缓存。</p><h2>按需下载的内核</h2>
+<p>GBA、GB、GBC、FC、SFC、MD 和 PS1 使用 <a href="https://github.com/EmulatorJS/EmulatorJS/tree/v4.2.3">EmulatorJS 4.2.3</a>（Ethan O’Brien 等，GPL v3 或更新版本）。浏览器从<a href="https://cdn.emulatorjs.org/4.2.3/data/">上游发行目录</a>下载组件，校验 SHA-256 后缓存。本站不提供这些内核的二进制副本。</p>
 <p>各内核的源代码及使用条款见各自的上游仓库。Snes9x 和 Genesis Plus GX 包含非商业使用限制。</p>
 <ul>
 <li><a href="https://github.com/EmulatorJS/mgba">mGBA</a></li>
@@ -9,4 +9,12 @@
 <li><a href="https://github.com/EmulatorJS/Genesis-Plus-GX">Genesis Plus GX</a></li>
 <li><a href="https://github.com/EmulatorJS/pcsx_rearmed">PCSX ReARMed</a></li>
 </ul>
+<h2>实验内核</h2>
+<ul>
+<li>PSP · <a href="https://github.com/root-hunter/ppsspp-wasm/tree/4d0564bc687b86d2f88e132d79ea118e290b004b">PPSSPP WebAssembly 源码</a>，<a href="https://github.com/root-hunter/ppsspp-web/tree/ea176fd67a0a46c5ff4a1e20fde27cde4268e2a5">网页构建</a>，GPL v2 或更新版本。</li>
+<li>PS2 · <a href="https://github.com/jpd002/Play-/tree/c15873b5">Play! 0.77-20-gc15873b5</a>，<a href="../play/LICENSE.txt">BSD 双条款许可</a>。此组件由本站按原样提供，源自 <a href="https://playjs.purei.org/">Play! 官方网页构建</a>。</li>
+<li>3DS · <a href="https://github.com/DomenicoGonnelli/gaemboy-3ds-web/tree/4e7b35f99338ca0f5be579e2819ca40c32b8d70b">Azahar / GAEMBOY</a>，GPL v3 或更新版本。</li>
+<li>Switch 自制程序 · <a href="https://github.com/Shubin123/eden_emscripten/tree/d358e857c49d26b078acfb6c4273d732d77904d3">Eden Web</a>，GPL v3 或更新版本。</li>
+</ul>
+<p>除 Play! 外，实验内核由浏览器从上游站点按需获取并核验 SHA-256。<a href="../consoles/CREDITS.html">主机摄影来源</a></p>
 <p><a href="../">返回模拟器</a></p></html>

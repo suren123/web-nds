@@ -4,13 +4,15 @@ export const DEFAULT={"version":4,"hideBottom":false,"swapped":false,"dpad":{"x"
 export const CUSTOM_IDS=['comboA','comboB','custom3','custom4'];
 export const isCustom=id=>typeof id==='string'&&(CUSTOM_IDS.includes(id)||/^custom[0-9]+$/.test(id));
 export const isCircle=id=>['a','b','c','x','y','z'].includes(id)||isCustom(id);
-export const isShoulder=id=>['l','r','l2','r2'].includes(id);
+export const isShoulder=id=>['l','r','l2','r2','l3','r3'].includes(id);
 export const MENU_IDS=['menu','select','start','swap'];
 export const ASSIGNABLE=['l','r','a','b','x','y','start','select'];
 export const clone=v=>JSON.parse(JSON.stringify(v));
 // Old profiles have no system field. Keep their serialized NDS shape intact.
 const twoKeys={rows:[['b','a']],shoulders:[],menu:['select','start']};
 const fourKeys={...twoKeys,rows:[['y','x'],['b','a']],shoulders:['l','r']};
+const sonyLabels={a:'○',b:'×',x:'△',y:'□'};
+const playStation={...fourKeys,shoulders:['l','r','l2','r2'],labels:{...sonyLabels,l:'L1',r:'R1'}};
 const profiles={
  gba:{...twoKeys,shoulders:['l','r'],ratio:160/240},
  gb:{...twoKeys,ratio:144/160},
@@ -18,7 +20,11 @@ const profiles={
  nes:twoKeys,
  snes:fourKeys,
  md:{rows:[['x','y','z'],['a','b','c']],shoulders:[],menu:['mode','start']},
- psx:{...fourKeys,shoulders:['l','r','l2','r2'],labels:{a:'○',b:'×',x:'△',y:'□',l:'L1',r:'R1'}}
+ psx:playStation,
+ switch:{...fourKeys,ratio:9/16,analog:true,shoulders:[...playStation.shoulders,'l3','r3'],labels:{l2:'ZL',r2:'ZR',start:'+',select:'−'}},
+ psp:{...fourKeys,ratio:272/480,labels:sonyLabels,analog:true},
+ ps2:{...playStation,shoulders:[...playStation.shoulders,'l3','r3'],analog:true},
+ '3ds':{...fourKeys,shoulders:['l','r','l2','r2'],labels:{l2:'ZL',r2:'ZR'},analog:true}
 };
 function profile(system='nds'){
  if(system==='nds')return null;
@@ -30,24 +36,61 @@ export function assignable(s){
  return p?[...p.shoulders,...p.rows.flat().sort(),...p.menu]:[...ASSIGNABLE];
 }
 export function keyLabel(s,id){return profile(s.system)?.labels?.[id]??id.toUpperCase();}
-export function screenRatio(s){return profile(s.system)?.ratio??.75;}
+export const dualScreen=s=>!s.system||s.system==='3ds';
+const touchScreen=(s,id)=>dualScreen(s)&&(id==='main')===s.swapped;
+export function screenRatio(s,id='main'){
+ if(s.system==='3ds')return touchScreen(s,id)?240/320:240/400;
+ return profile(s.system)?.ratio??.75;
+}
+export function setBottomHidden(s,hidden){
+ if(dualScreen(s))s.hideBottom=Boolean(hidden);
+ return s;
+}
+export function swapScreens(s){
+ if(!dualScreen(s))return s;
+ s.hideBottom=false;
+ s.swapped=!s.swapped;
+ // The 3DS displays have different aspect ratios. Keep the center and height
+ // of each slot stable, so swapping twice restores the original placement.
+ if(s.system==='3ds'){
+  for(const [id,r] of Object.entries(s.screens)){
+   const width=Math.max(60,r.width*(touchScreen(s,id)?.8:1.25));
+   r.x+=(r.width-width)/2;
+   r.width=width;
+  }
+  normalizeGeometry(s);
+ }
+ return s;
+}
 export function defaultLayout(system='nds'){
  const p=profile(system),s=clone(DEFAULT);
  if(!p)return s;
  s.system=system;
+ if(p.analog)s.directionSource='both';
  const ratio=screenRatio(s),width=Math.floor(H/ratio/8)*8;
  s.screens={main:{x:(W-width)/2,y:(H-width*ratio)/2,width}};
  // Keep the familiar thumb positions and fit the complete circular touch area.
  s.dpad.y=H-s.dpad.size-s.dpad.padding;
+ if(system==='3ds'){
+  s.screens={main:{x:212,y:6,width:650},mini:{x:38,y:55,width:160}};
+  // Leave a real gap between the lower touch screen and the stick hit area.
+  Object.assign(s.dpad,{x:80.5,y:216,size:156,padding:30});
+ }
  s.faces=p.rows.flatMap((row,i)=>row.map((id,j)=>({
   id,x:681.5-(row.length-1-j)*(row.length===3?88:100),y:313.5-(p.rows.length-1-i)*88,
   size:s.circleSize,padding:4,opacity:s.controlsOpacity
  })));
  const button=(id,x,size)=>({id,label:keyLabel(s,id),x,y:3,...size,padding:0,inputs:[id],opacity:s.controlsOpacity});
- s.buttons=['menu',...p.menu].map((id,i)=>button(id,289+104*i,s.menuSize));
- if(p.shoulders.length===4)s.shoulderSize.width=110;
+ const row=['menu',...p.menu];
+ if(dualScreen(s))row.push('swap');
+ const rowStart=(W-s.menuSize.width-(row.length-1)*104)/2;
+ s.buttons=row.map((id,i)=>button(id,rowStart+104*i,s.menuSize));
+ if(dualScreen(s))s.buttons.find(b=>b.id==='swap').inputs=['reverseScreens'];
+ if(p.shoulders.length===4)s.shoulderSize.width=dualScreen(s)?86:110;
+ if(p.shoulders.length===6)s.shoulderSize.width=70;
  for(const id of p.shoulders){
-  const offset=id.endsWith('2')?48:(p.shoulders.length===4?166:48);
+  const order=id.endsWith('2')?0:id.endsWith('3')?2:p.shoulders.length>=4?1:0;
+  const offset=48+order*(s.shoulderSize.width+8);
   s.buttons.push(button(id,id.startsWith('l')?offset:W-offset-s.shoulderSize.width,s.shoulderSize));
  }
  if(system==='gba'){
@@ -61,12 +104,12 @@ export function defaultLayout(system='nds'){
 export function rects(s){
  const d=s.dpad;
  const a=[{id:'dpad',kind:'dpad',x:d.x,y:d.y,width:d.size,height:d.size,padding:d.padding,opacity:d.opacity??100}];
+ if(s.directionSource)a[0].directionSource=s.directionSource;
  for(const f of s.faces)a.push({...f,kind:'face',label:f.customLabel||(f.inputs?(f.inputs.map(k=>keyLabel(s,k)).join('+')||'未设置'):keyLabel(s,f.id)),inputs:f.inputs||[f.id],width:f.size,height:f.size});
  return a.concat(s.buttons.map(b=>({...b,kind:isCustom(b.id)?'custom':'button'})));
 }
 export function screens(s){
- const ratio=screenRatio(s);
- return Object.entries(s.screens).map(([id,r])=>({id,...r,height:r.width*ratio,touch:!s.system&&(id==='main')===s.swapped})).filter(r=>!s.hideBottom||!r.touch);
+ return Object.entries(s.screens).map(([id,r])=>({id,...r,height:r.width*screenRatio(s,id),touch:touchScreen(s,id)})).filter(r=>!s.hideBottom||!r.touch);
 }
 export const expanded=r=>({x:r.x-r.padding,y:r.y-r.padding,width:r.width+2*r.padding,height:r.height+2*r.padding,shape:['dpad','face','custom'].includes(r.kind)?'circle':'rect'});
 export const contains=(r,p)=>r.shape==='circle'?Math.hypot(p.x-r.x-r.width/2,p.y-r.y-r.height/2)<=r.width/2:p.x>=r.x&&p.y>=r.y&&p.x<r.x+r.width&&p.y<r.y+r.height;
@@ -94,9 +137,21 @@ export function hit(s,p){
  return visible.find(r=>contains(r,p))||null;
 }
 const DIRECTIONS=[['right'],['right','down'],['down'],['left','down'],['left'],['left','up'],['up'],['right','up']];
+// Positive axes point right and down. Match the digital stick's radial dead
+// zone and map the remaining thumb travel continuously to the unit circle.
+export function stickAxes(r,p){
+ if(r?.kind!=='dpad'||!r.directionSource||r.directionSource==='digital'||p.ignored||
+    (!p.stickOrigin&&!contains(expanded(r),p)))return {x:0,y:0};
+ const dx=p.x-r.x-r.width/2,dy=p.y-r.y-r.height/2;
+ const length=Math.hypot(dx,dy),dead=r.width*.1;
+ if(length<=dead)return {x:0,y:0};
+ const gain=Math.min(1,(length-dead)/(r.width/2-dead))/length;
+ return {x:dx*gain,y:dy*gain};
+}
 export function inputsAt(r,p){
  if(!r)return [];
  if(r.kind!=='dpad')return r.inputs||[];
+ if(r.directionSource==='analog')return [];
  if(!p.stickOrigin&&!contains(expanded(r),p))return [];
  const dx=p.x-r.x-r.width/2,dy=p.y-r.y-r.height/2;
  if(Math.hypot(dx,dy)<r.width*.1)return [];
@@ -134,8 +189,8 @@ export function normalizeGeometry(s){
  clamp(s.dpad,s.dpad.size,s.dpad.size);
  for(const f of s.faces)clamp(f,f.size,f.size);
  for(const b of s.buttons)clamp(b,b.width,b.height);
- const ratio=screenRatio(s);
- for(const screen of Object.values(s.screens)){
+ for(const [id,screen] of Object.entries(s.screens)){
+  const ratio=screenRatio(s,id);
   if(s.system)screen.width=Math.min(screen.width,Math.floor(H/ratio));
   clamp(screen,screen.width,screen.width*ratio);
  }
@@ -146,7 +201,7 @@ export function validState(input){
  const s=defaultLayout(x.system),keys=assignable(s);
  const num=(v,min,max)=>{if(typeof v!=='number'||!Number.isFinite(v)||v<min||v>max)throw Error('布局数值超出范围');return v;};
  if(s.system&&x.version!==4)throw Error('旧版布局仅支持 NDS');
- if(typeof x.swapped!=='boolean'||s.system&&(x.swapped||x.hideBottom||x.screens?.mini))throw Error('屏幕状态无效');
+ if(typeof x.swapped!=='boolean'||!dualScreen(s)&&(x.swapped||x.hideBottom||x.screens?.mini))throw Error('屏幕状态无效');
  s.swapped=x.swapped;
  s.hideBottom=x.hideBottom===true;
  for(const k of ['x','y','size','padding'])s.dpad[k]=num(x.dpad?.[k],k==='x'?-W:k==='y'?-H:k==='size'?48:0,k==='padding'?80:k==='size'?240:k==='x'?W:H);
@@ -197,6 +252,10 @@ export function validState(input){
  if(x.stickMode!==undefined){
   if(!['fixed','floating'].includes(x.stickMode))throw Error('方向控制模式无效');
   s.stickMode=x.stickMode;
+ }
+ if(x.directionSource!==undefined){
+  if(!s.directionSource||!['both','analog','digital'].includes(x.directionSource))throw Error('摇杆输出无效');
+  s.directionSource=x.directionSource;
  }
  applySizes(s);normalizeGeometry(s);applyOpacity(s,num(x.controlsOpacity??x.faces?.find(f=>f.id==='a')?.opacity??85,0,100));
  return s;

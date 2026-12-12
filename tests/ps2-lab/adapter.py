@@ -1,0 +1,190 @@
+"""Exercise PlayEngine with real Play! assets and a generated ELF and ISO."""
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
+import os
+from pathlib import Path
+import shutil
+from struct import pack, pack_into
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from threading import Thread
+
+from PIL import Image
+from playwright.sync_api import sync_playwright
+from probe import build_elf, WORKER
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def build_iso(elf):
+    """Minimal ISO 9660 volume containing SYSTEM.CNF and our ELF."""
+    block = 2048
+    cnf = b'BOOT2 = cdrom0:\\SLUS_000.00;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
+    size = 22 + (len(elf) + block - 1) // block
+    data = bytearray(size * block)
+
+    def both(fmt, n):
+        return pack('<' + fmt, n) + pack('>' + fmt, n)
+
+    def record(name, pos, length, flags=0):
+        n = 33 + len(name) + (len(name) % 2 == 0)
+        return (bytes([n, 0]) + both('I', pos) + both('I', length) +
+                bytes([126, 1, 1, 0, 0, 0, 0, flags, 0, 0]) + both('H', 1) +
+                bytes([len(name)]) + name).ljust(n, b'\0')
+
+    pvd = memoryview(data)[block * 16:block * 17]
+    pvd[:7] = b'\1CD001\1'
+    pvd[8:40] = b'PLAYSTATION'.ljust(32)
+    pvd[40:72] = b'PS2 TEST'.ljust(32)
+    pvd[80:88] = both('I', size)
+    pvd[120:132] = both('H', 1) + both('H', 1) + both('H', block)
+    pvd[132:140] = both('I', 10)
+    pack_into('<I', pvd, 140, 18)
+    pack_into('>I', pvd, 148, 19)
+    pvd[156:190] = record(b'\0', 20, block, 2)
+    pvd[881] = 1
+    data[17 * block:17 * block + 7] = b'\xffCD001\1'
+    pack_into('<BBIHH', data, 18 * block, 1, 0, 20, 1, 0)
+    pack_into('>BBIHH', data, 19 * block, 1, 0, 20, 1, 0)
+    root = (pvd[156:190].tobytes() + record(b'\1', 20, block, 2) +
+            record(b'SYSTEM.CNF;1', 21, len(cnf)) + record(b'SLUS_000.00;1', 22, len(elf)))
+    data[20 * block:20 * block + len(root)] = root
+    data[21 * block:21 * block + len(cnf)] = cnf
+    data[22 * block:22 * block + len(elf)] = elf
+    return data
+
+
+PAGE = """
+<!doctype html><link rel="icon" href="data:,">
+<style>body{margin:0}iframe{position:absolute;border:0}</style>
+<script type=module>
+import {PlayEngine,validatePlaySave} from './play-engine.mjs';
+window.validatePlaySave = validatePlaySave;
+window.errors = [];
+window.boot = async ext=>{
+ const engine=window.engine=new PlayEngine({
+  container:document.body,
+  onError:message=>errors.push(message),
+  onSave:bytes=>window.saved=bytes
+ });
+ engine.sound();
+ await engine.load(files[ext],window.saved,{system:'ps2'});
+ engine.position({x:0,y:0,width:640,height:480},640,480);
+ engine.resume();
+};
+window.files={};
+for(const ext of ['elf','iso']){
+ files[ext]=new File([await(await fetch('lab.'+ext)).blob()],'lab.'+ext);
+}
+</script>
+"""
+
+
+def prepare(folder):
+    elf = build_elf()
+    (folder / 'lab.iso').write_bytes(build_iso(elf))
+    (folder / 'lab.elf').write_bytes(elf)
+    (folder / 'sw.js').write_text(WORKER)
+    (folder / 'index.html').write_text(PAGE)
+    shutil.copy(ROOT / 'dist/play-engine.mjs', folder)
+    if 'PLAY_ASSET_DIR' in os.environ:
+        shutil.copytree(os.environ['PLAY_ASSET_DIR'], folder / 'play')
+    else:
+        subprocess.run([sys.executable, str(ROOT / 'scripts/prepare-play.py'),
+                        '--output', str(folder / 'play')], check=True)
+
+
+def check_frames(page, ext):
+    page.evaluate('ext=>boot(ext)', ext)
+    page.wait_for_function("engine.module.getFrames()>3", timeout=15000)
+    colors = []
+    for _ in range(10):
+        frame = Image.open(BytesIO(page.screenshot()))
+        rgb = frame.getpixel((320, 240))
+        if rgb[2] == 126:
+            colors.append(rgb)
+        if len(set(colors)) >= 2:
+            break
+        page.wait_for_timeout(200)
+    print(ext, "center pixels:", colors)
+    assert len(set(colors)) >= 2, "Expected two distinct frames"
+
+
+def exercise(browser, url, folder):
+    page = browser.new_page(viewport={'width': 640, 'height': 480})
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(url)
+    assert '跨源隔离' in page.evaluate("boot('elf').catch(e=>e.message)")
+    page.evaluate("""async () => {
+        await navigator.serviceWorker.register('./sw.js');
+        await navigator.serviceWorker.ready;
+    }""")
+    page.reload()
+    assert page.evaluate("crossOriginIsolated && typeof SharedArrayBuffer==='function'")
+    check_frames(page, 'elf')
+    pressed = page.evaluate("""()=>{
+        const keys = [];
+        engine.canvas.addEventListener('keydown',e=>keys.push(e.code));
+        engine.canvas.addEventListener('keyup',e=>keys.push('-'+e.code));
+        engine.setInput(new Set(['a','b','l3']),null,{x:-.8,y:0});
+        engine.setInput(new Set());
+        return keys;
+    }""")
+    assert pressed == ['KeyX', 'KeyZ', 'Key3', 'KeyF', '-KeyX', '-KeyZ', '-Key3', '-KeyF'], pressed
+    assert page.evaluate('engine.setMuted(true);engine.gain.gain.value') == 0
+    page.evaluate("engine.pause()")
+    page.wait_for_timeout(200)
+    paused = page.evaluate('engine.module.getFrames()')
+    page.wait_for_timeout(400)
+    assert paused == page.evaluate('engine.module.getFrames()')
+    page.evaluate('engine.resume()')
+    page.wait_for_function('n=>engine.module.getFrames()>n+2', arg=paused)
+    assert page.evaluate('engine.setMuted(false);engine.gain.gain.value') == 1
+    # Inject bytes into the real Play! virtual memory cards. Check both slots,
+    # truncation and malicious paths before restarting from the exported backup.
+    assert page.evaluate("""async ()=>{
+        const fs=engine.module.FS;
+        const root=window.vfs='/home/web_user/.local/share/Play Data Files/vfs/';
+        fs.mkdir(root+'mc0/AB');
+        fs.writeFile(root+'mc0/AB/data',new Uint8Array([1,2,3]));
+        fs.writeFile(root+'mc1/zero',new Uint8Array());
+        await engine.pause({persist:true});
+        const unsafe=saved.slice();
+        unsafe.set([46,46],new TextDecoder().decode(saved).indexOf('AB'));
+        return validatePlaySave(saved)&&!validatePlaySave(saved.subarray(0,saved.length-1))
+            &&!validatePlaySave(unsafe);
+    }""")
+    page.evaluate("engine.stop()")
+    page.wait_for_function("document.querySelector('iframe')===null")
+    # Require the second boot to use only cached, reverified engine bytes.
+    shutil.rmtree(folder / 'play')
+    check_frames(page, 'iso')
+    assert page.evaluate("""async ()=>{
+        const fs=engine.module.FS;
+        return fs.readFile(vfs+'mc0/AB/data').join()==='1,2,3'
+            &&fs.stat(vfs+'mc1/zero').size===0
+            &&(await engine.readSave()).join()===saved.join();
+    }""")
+    page.evaluate('engine.stop()')
+    assert not page.evaluate('errors') and not errors, errors
+    print("Play! input, mute, pause, resume, card roundtrip and offline restart passed")
+
+
+if __name__ == '__main__':
+    with TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        prepare(directory)
+        handler = partial(SimpleHTTPRequestHandler, directory=tmp)
+        with ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_playwright() as pw:
+            Thread(target=server.serve_forever, daemon=True).start()
+            browser = pw.webkit.launch() if os.getenv('WEBKIT') else pw.chromium.launch(
+                executable_path='/usr/bin/chromium',
+                args=['--use-angle=swiftshader', '--enable-unsafe-swiftshader'])
+            try:
+                exercise(browser, f'http://127.0.0.1:{server.server_port}/', directory)
+            finally:
+                browser.close()
+                server.shutdown()

@@ -29,6 +29,13 @@ jobs:
           persist-credentials: false
       - name: Stage the separate beta app
         run: python3 scripts/stage-pages-beta.py beta-source/dist dist/beta
+      - name: Cache the verified Play! build
+        uses: actions/cache@v4
+        with:
+          path: dist/play
+          key: play-web-${{ hashFiles('scripts/prepare-play.py') }}
+      - name: Stage Play! and verify both upstream checksums
+        run: python3 scripts/prepare-play.py --output dist/play
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

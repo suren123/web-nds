@@ -13,3 +13,14 @@ python3 tests/ps2-lab/probe.py
 首次打开时，普通静态页面应报告 `SharedArrayBuffer` 传输失败。测试专用 Service Worker 为同源响应添加 COOP 和 COEP，重新加载顶层页面后，脚本验证跨源隔离并检查两帧不同的中心像素。
 
 这里使用 SwiftShader 软件渲染。结果只验证该测试程序在此环境中的启动和绘制。iPhone Safari 的隔离策略、实际游戏兼容性、音频、内存和持续帧率仍需另行测试。
+
+## 应用适配器测试
+
+`adapter.py` 使用应用的 `dist/play-engine.mjs`。它把同一份自制 ELF 打包成 ISO 9660 光盘镜像，检查两种启动方式的画面变化，以及 Play! 画布的按键事件、静音、暂停和继续。脚本向内核的两张虚拟记忆卡写入测试文件，验证导出、拒绝越界路径和截断数据，再移除临时服务器上的内核文件，使用已校验的缓存启动 ISO，检查记忆卡还原结果。它不验证商业游戏内的读档行为或实际扬声器输出。
+
+```sh
+python3 -B tests/ps2-lab/adapter.py
+WEBKIT=1 python3 -B tests/ps2-lab/adapter.py
+```
+
+WebKit 测试需安装 Playwright WebKit。设置 `PLAY_ASSET_DIR` 可从本机包含 `Play.js` 和 `Play.wasm` 的目录复制内核至测试临时目录。默认调用 `scripts/prepare-play.py` 从上游下载。浏览器在每次运行前都校验两份文件。

@@ -1,6 +1,6 @@
-const VERSION='0.0.1-pwa22';
+const VERSION='0.0.1-pwa23';
 // Updated by scripts/build-assets.py after all runtime files are finalized.
-const MANIFEST_HASH='ccaebb8cde160a182f249e25f066a64aab477c5bc8a7f7247a42a0dfe7b035f2';
+const MANIFEST_HASH='02f41159a16a58dd78c33a9a3ad81791f2a627a30b042edd3abc6b5e2e975b64';
 const SCOPE=new URL(self.registration.scope);
 const CACHE='web-nds:'+SCOPE.pathname+':'+VERSION;
 const MANIFEST_URL=new URL('assets-manifest.json?v='+VERSION,SCOPE).href;
@@ -30,13 +30,25 @@ async function readManifest(force=false){
 async function verifyAssets(repair=false){
  manifestPromise=null;
  const manifest=await readManifest(),cache=await caches.open(CACHE),missing=[];
- for(const entry of manifest.assets){
-  const url=absolute(entry.url);let response=await cache.match(url);
-  if(await checked(response,entry.sha256,entry.bytes))continue;
-  if(response)await cache.delete(url);
-  if(repair){try{response=await fetchFresh(url);if(await checked(response,entry.sha256,entry.bytes)){await cache.put(url,response);continue;}}catch{}}
-  missing.push(entry.path);
+ // Bounded concurrency keeps first launch responsive as the photo set grows.
+ let cursor=0;
+ async function verifyNext(){
+  while(cursor<manifest.assets.length){
+   const entry=manifest.assets[cursor++];
+   const url=absolute(entry.url);
+   let response=await cache.match(url);
+   if(await checked(response,entry.sha256,entry.bytes))continue;
+   if(response)await cache.delete(url);
+   if(repair){
+    try{
+     response=await fetchFresh(url);
+     if(await checked(response,entry.sha256,entry.bytes)){await cache.put(url,response);continue;}
+    }catch{}
+   }
+   missing.push(entry.path);
+  }
  }
+ await Promise.all(Array.from({length:4},verifyNext));
  return {ready:missing.length===0,version:VERSION,missing};
 }
 self.addEventListener('install',event=>event.waitUntil((async()=>{
@@ -59,6 +71,16 @@ async function assetResponse(entry){
  try{response=await fetchFresh(url);if(await checked(response,entry.sha256,entry.bytes)){await cache.put(url,response.clone());return response;}}catch{}
  return new Response('应用文件缺失或校验失败，请联网后检查应用文件。',{status:503,headers:{'Content-Type':'text/plain;charset=utf-8'}});
 }
+// Static hosts cannot configure response headers. A controlled navigation
+// needs origin isolation for WebAssembly threads, as do its worker scripts.
+async function isolatedAsset(entry){
+ const response=await assetResponse(entry);
+ if(!response.ok||!entry.path.match(/\.(html|m?js)$/))return response;
+ const result=new Response(response.body,{headers:response.headers,status:response.status});
+ result.headers.set('Cross-Origin-Opener-Policy','same-origin');
+ result.headers.set('Cross-Origin-Embedder-Policy','require-corp');
+ return result;
+}
 self.addEventListener('fetch',event=>{
  const request=event.request,url=new URL(request.url);
  if(request.method!=='GET'||url.origin!==SCOPE.origin||!url.pathname.startsWith(SCOPE.pathname))return;
@@ -69,12 +91,12 @@ self.addEventListener('fetch',event=>{
   // New HTML is exposed only after a complete waiting release is safely activated.
   if(request.mode==='navigate'&&['','index.html','update.html'].includes(relative)){
    const entry=manifest.assets.find(e=>e.path===(relative==='update.html'?'update.html':'index.html'));
-   return assetResponse(entry);
+   return isolatedAsset(entry);
   }
   const version=url.searchParams.get('v');
   if(version&&version!==VERSION){const previous=await caches.match(request);return previous||new Response('旧版本文件缺失，请保存游戏后更新应用。',{status:503,headers:{'Content-Type':'text/plain;charset=utf-8'}});}
   const entry=manifest.assets.find(e=>absolute(e.url)===url.href||(!url.search&&e.path===relative));
-  if(entry)return assetResponse(entry);
+  if(entry)return isolatedAsset(entry);
   return fetch(request);
  })().catch(()=>new Response('离线版本校验失败，请联网后重试。',{status:503,headers:{'Content-Type':'text/plain;charset=utf-8'}})));
 });

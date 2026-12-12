@@ -1,6 +1,6 @@
-import {dbEntries, dbGet} from './storage.mjs?v=0.0.1-pwa22';
-import {DEFAULT_LAYOUT_KEY, GAME_ID, defaultLayoutKey, saveFilename, systemForId, validateSave} from './library.mjs?v=0.0.1-pwa22';
-import {SYSTEMS} from './systems.mjs?v=0.0.1-pwa22';
+import {dbEntries, dbGet} from './storage.mjs?v=0.0.1-pwa23';
+import {DEFAULT_LAYOUT_KEY, GAME_ID, defaultLayoutKey, saveFilename, systemForId, validateSave} from './library.mjs?v=0.0.1-pwa23';
+import {SYSTEMS} from './systems.mjs?v=0.0.1-pwa23';
 const LIMIT=67108864;
 export function encodeSave(bytes){let text='';for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(text);}
 const legacySaveId = /^[a-f0-9]{64}-[0-9]+$/;
@@ -16,14 +16,14 @@ export function decodeBackup(raw, validateLayout) {
   const id = typeof record?.id === 'string' && record.id.startsWith('save:') ? record.id.slice(5) : '';
   const data = record?.data;
   if ((!GAME_ID.test(id) && !legacySaveId.test(id)) || seen.has(id) ||
-      typeof data !== 'string' || data.length > 22369624 || data.length % 4 ||
+      typeof data !== 'string' || data.length > 4 * Math.ceil((SYSTEMS[systemForId(id)].maxSave || 16777216) / 3) || data.length % 4 ||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw Error('备份中的存档数据无效');
   seen.add(id);
   const system = systemForId(id);
   if (record.system !== undefined && record.system !== system) throw Error('存档与游戏平台不匹配');
   const binary = atob(data);
   total += binary.length;
-  if (binary.length > 16777216 || total > LIMIT) throw Error('存档备份过大');
+  if (binary.length > (SYSTEMS[system].maxSave || 16777216) || total > LIMIT) throw Error('存档备份过大');
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
   // Historical NDS backups may contain raw battery data instead of a .dsv.
@@ -108,10 +108,10 @@ export function installDataManager({$,getLayout,applyLayout,validateLayout,readC
   const text = JSON.stringify(await createBackup(await getLayout(), current));
   const bytes = new TextEncoder().encode(text);
   if(bytes.length>96000000)throw Error('备份文件过大，请分别导出');
-  download(bytes,'Web-NDS-backup.json','application/json');notify('已导出全部存档和布局，备份不含 ROM');
+  download(bytes,'Web-Arcade-backup.json','application/json');notify('已导出全部存档和布局，备份不含 ROM');
  }catch(e){notify(e.message||'备份失败');}};
  $('#importAll').onclick=()=>$('#backupFile').click();
  $('#backupFile').onchange=async e=>{const file=e.target.files[0];e.target.value='';if(!file)return;try{if(!canImport())throw Error('请等待游戏载入完成');if(file.size>96000000)throw Error('备份文件太大');const result=decodeBackup(JSON.parse(await file.text()),validateLayout);if(!canImport())throw Error('请等待当前操作完成');if(!confirm('将导入备份中的布局和存档，同名存档会被替换。当前游戏将停止，之后请重新载入。继续吗？'))return;await applyLayout(result.layout,result.entries);await refresh();notify('备份已导入，请重新载入游戏');}catch(err){notify(err.message||'导入失败');}};
- $('#recoveryLayout').onclick=()=>{const raw=getRecovery();if(raw)download(new TextEncoder().encode(raw),'Web-NDS-layout-recovery.json','application/json');};
+ $('#recoveryLayout').onclick=()=>{const raw=getRecovery();if(raw)download(new TextEncoder().encode(raw),'Web-Arcade-layout-recovery.json','application/json');};
  return {refresh};
 }

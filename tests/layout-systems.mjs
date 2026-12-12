@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {
  DEFAULT, W, H, assignable, applySizes, arrangeRows, conflicts, defaultLayout,
  deltaMapping, held, hit, inputsAt, isCircle, isShoulder, keyLabel, normalizeGeometry,
- rects, screenRatio, screens, validState,
+ rects, screenRatio, screens, validState, stickAxes, dualScreen, swapScreens, setBottomHidden,
 } from '../dist/layout.mjs';
 import {geometry, hitForEdit, snapPosition} from '../dist/editor.mjs';
 import {SYSTEMS,inputMap} from '../dist/systems.mjs';
@@ -15,12 +15,19 @@ const platforms={
  snes:[3/4,'l r a b x y select start'],
  md:[3/4,'a b c x y z mode start'],
  psx:[3/4,'l r l2 r2 a b x y select start'],
+ switch:[9/16,'l r l2 r2 l3 r3 a b x y select start'],
+ psp:[272/480,'l r a b x y select start'],
+ ps2:[3/4,'l r l2 r2 l3 r3 a b x y select start'],
+ '3ds':[240/400,'l r l2 r2 a b x y select start'],
 };
 const middle=r=>({x:r.x+r.width/2,y:r.y+r.height/2});
 const control=(s,id)=>rects(s).find(r=>r.id===id);
 const nds=defaultLayout('nds');
 assert.deepEqual(new Set(Object.keys(SYSTEMS)),new Set(['nds',...Object.keys(platforms)]));
 assert.deepEqual(nds,DEFAULT);
+assert.equal(dualScreen(nds),true);
+assert.deepEqual(swapScreens(swapScreens(nds)),DEFAULT);
+assert.throws(()=>validState({...nds,directionSource:'analog'}));
 assert.equal(screens(nds).filter(sc=>sc.touch).length,1);
 assert.equal(deltaMapping(nds).screens.length,2);
 assert.throws(()=>validState({...nds,system:'unknown'}));
@@ -32,13 +39,15 @@ for(const [system,[ratio,keys]] of Object.entries(platforms)){
  assert.deepEqual(new Set(assignable(s)),new Set(keys.split(' ')));
  assert.deepEqual(conflicts(s),[],system);
  assert.equal(screenRatio(s),ratio);
- assert.equal(screens(s).length,1);
+ assert.equal(dualScreen(s),system==='3ds');
+ assert.equal(screens(s).length,dualScreen(s)?2:1);
  const [main]=screens(s);
  assert.equal(main.touch,false);
  assert.equal(main.height,main.width*ratio);
  assert.equal(geometry(s,'main').height,main.height);
  assert.equal(hitForEdit(s,middle(main),'main').id,'main');
- assert.equal(control(s,'swap'),undefined);
+ if(dualScreen(s))assert.deepEqual(control(s,'swap').inputs,['reverseScreens']);
+ else assert.equal(control(s,'swap'),undefined);
  assert.equal(deltaMapping(s),undefined);
  for(const id of assignable(s)){
   const target=control(s,id);
@@ -56,7 +65,7 @@ for(const [system,[ratio,keys]] of Object.entries(platforms)){
  assert.equal(target.label,'组合');
  assert.deepEqual([...held(edited,[middle(target)])],s.faces[0].inputs);
  assert.deepEqual(validState({...s,faces:[]}).faces,[]);
- assert.throws(()=>validState({...s,swapped:true}));
+ if(!dualScreen(s))assert.throws(()=>validState({...s,swapped:true}));
  assert.throws(()=>validState({...s,version:3}));
  assert.throws(()=>validState({...s,buttons:[...s.buttons,control(nds,'swap')]}));
  assert.throws(()=>validState({...s,faces:[{...s.faces[0],inputs:['menu']}]}));
@@ -90,4 +99,53 @@ assert.equal(rects(md).filter(r=>isCircle(r.id)).length,6);
 arrangeRows(md);
 assert.deepEqual(conflicts(md),[]);
 assert.deepEqual(validState(md),md);
-console.log('PASS platform layouts: controls, labels, combinations, single screens, aspect ratios, joystick and editing');
+
+for(const system of ['psp','ps2','3ds']){
+ const layout=defaultLayout(system);
+ assert.equal(layout.directionSource,'both');
+ assert.throws(()=>validState({...layout,directionSource:'bad'}));
+ const r=control(layout,'dpad'),center=middle(r);
+ const right={x:center.x+r.width*.3,y:center.y};
+ assert.deepEqual(stickAxes(r,center),{x:0,y:0});
+ assert.deepEqual(stickAxes(r,{x:center.x+4,y:center.y-5}),{x:0,y:0});
+ assert.ok(Math.abs(stickAxes(r,right).x-.5)<1e-10);
+ assert.equal(stickAxes(r,right).y,0);
+ assert.deepEqual(inputsAt(r,right),['right']);
+ const analog=validState({...layout,directionSource:'analog',stickMode:'floating'});
+ const pointer={stick:true,stickOrigin:center,x:center.x+500,y:center.y-500};
+ assert.deepEqual(inputsAt(hit(analog,pointer),pointer),[]);
+ const {x,y}=stickAxes(hit(analog,pointer),pointer);
+ assert.ok(x>0&&y<0&&Math.abs(Math.hypot(x,y)-1)<1e-10);
+ assert.deepEqual([...held(analog,[pointer,middle(control(layout,'a'))])],['a']);
+ const digital=validState({...layout,directionSource:'digital'});
+ assert.deepEqual(stickAxes(hit(digital,right),right),{x:0,y:0});
+ assert.deepEqual(inputsAt(hit(digital,right),right),['right']);
+ const fixed={...pointer,stickOrigin:undefined};
+ assert.deepEqual(stickAxes(hit(layout,fixed),fixed),{x:0,y:0});
+}
+const psp=defaultLayout('psp'),ps2=defaultLayout('ps2');
+assert.deepEqual(['a','b','x','y','l','r'].map(id=>keyLabel(psp,id)),['○','×','△','□','L','R']);
+assert.deepEqual(['l','r','l2','r2','l3','r3'].map(id=>keyLabel(ps2,id)),['L1','R1','L2','R2','L3','R3']);
+ps2.faces[0].inputs=['l3','r2'];
+assert.equal(control(validState(ps2),ps2.faces[0].id).label,'L3+R2');
+assert.throws(()=>validState({...psp,faces:ps2.faces}));
+
+const ds3=defaultLayout('3ds');
+assert.deepEqual(['l2','r2'].map(id=>keyLabel(ds3,id)),['ZL','ZR']);
+const [top,lower]=screens(ds3);
+assert.equal(lower.height/lower.width,240/320);
+assert.equal(hit(ds3,middle(lower)).touch,true);
+assert.equal(geometry(ds3,'mini').height,lower.height);
+assert.equal(screens(setBottomHidden(ds3,true)).length,1);
+swapScreens(ds3);
+assert.deepEqual(validState(ds3),ds3);
+assert.deepEqual(conflicts(ds3),[]);
+const [large,small]=screens(ds3);
+assert.deepEqual([middle(large),middle(small)],[middle(top),middle(lower)]);
+assert.equal(large.height/large.width,240/320);
+assert.equal(small.height/small.width,240/400);
+assert.equal(hit(ds3,middle(large)).touch,true);
+assert.equal(geometry(ds3,'mini').height,small.height);
+assert.deepEqual(screens(setBottomHidden(ds3,true)),[small]);
+assert.deepEqual(swapScreens(ds3),defaultLayout('3ds'));
+console.log('PASS platform layouts: controls, combinations, one and two screens, aspect ratios, analog stick and editing');

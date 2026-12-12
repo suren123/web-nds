@@ -19,3 +19,12 @@ artifacts/
 *.mcr
 *.iso
 *.exe
+dist/play/
+*.elf
+*.cso
+*.3ds
+*.3dsx
+*.cci
+*.cxi
+*.3dssav
+*.playcard

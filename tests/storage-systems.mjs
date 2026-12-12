@@ -112,3 +112,62 @@ for (const changes of [
  {saves:[{id:'save:' + left.id, data:encodeSave(new Uint8Array(11))}]},
 ]) assert.throws(() => decodeBackup({...bundle,...changes}, validState));
 console.log('PASS systems: ROM identity, signatures, platform profiles, save formats, snapshot compatibility and mixed backups');
+
+// Shared containers must be resolved before picking a save and controller domain.
+const {identifyGame}=await import('../dist/storage.mjs');
+const encode=text=>new TextEncoder().encode(text);
+const content=(bytes,ext)=>new File([bytes],'local.'+ext);
+const disc=payload.slice();
+disc.set(encode('\0PBP'));
+const header=new DataView(disc.buffer);
+header.setUint32(32,60,true);
+header.setUint32(36,512,true);
+disc.set(encode('\x7fELF'),60);
+assert.equal(await identifyGame(content(disc,'PBP')),'psp');
+disc.set(encode('PSISOIMG'),512);
+assert.equal(await identifyGame(content(disc,'pbp')),'psx');
+disc.set(encode('PSTITLEIMG'),512);
+await assert.rejects(identifyGame(content(disc,'pbp')));
+for(const [ext,magic,pos,system] of [
+ ['cso','CISO',0,'psp'],['3ds','NCSD',256,'3ds'],['3dsx','3DSX',0,'3ds'],
+ ['cci','NCSD',256,'3ds'],['app','NCCH',256,'3ds'],['cxi','NCCH',256,'3ds'],['nro','NRO0',16,'switch']
+]){
+ const bytes=payload.slice();
+ await assert.rejects(identifyGame(content(bytes,ext)));
+ bytes.set(encode(magic),pos);
+ assert.equal(await identifyGame(content(bytes,ext)),system);
+}
+const program=payload.slice();
+program.set(encode('\x7fELF\x01\x01'));
+const elf=new DataView(program.buffer);
+elf.setUint16(18,8,true);
+elf.setUint16(16,2,true);
+for(const [entry,system] of [[0x08804000,'psp'],[0x00100000,'ps2']]){
+ elf.setUint32(24,entry,true);
+ assert.equal(await identifyGame(content(program,'elf')),system);
+ const id=await romIdentity(content(program,'elf'));
+ assert.equal(systemForId(id),system);
+ assert.throws(()=>putGameSnapshot(id,snapshot));
+ assert.equal(validateSave(id,payload),false);
+}
+const sector=2048,iso=new Uint8Array(21*sector),index=new DataView(iso.buffer);
+iso.set(encode('\x01CD001\x01'),16*sector);
+index.setUint32(16*sector+158,18,true);
+index.setUint32(16*sector+166,sector,true);
+const root=18*sector;
+iso[root]=44;
+index.setUint32(root+2,20,true);
+index.setUint32(root+10,sector,true);
+iso[root+25]=2;
+iso[root+32]=8;
+iso.set(encode('PSP_GAME'),root+33);
+assert.equal(await identifyGame(content(iso,'iso')),'psp');
+iso[root+25]=0;
+iso[root+32]=10;
+iso.set(encode('SYSTEM.CNF'),root+33);
+await assert.rejects(identifyGame(content(iso,'iso')));
+iso.set(encode('BOOT2 = cdrom0:\\TEST.ELF;1'),20*sector);
+assert.equal(await identifyGame(content(iso,'iso')),'ps2');
+index.setUint32(16*sector+166,0xffffffff,true);
+await assert.rejects(identifyGame(content(iso,'iso')));
+console.log('PASS ISO, PBP and ELF platform routing, 3DS and NRO signatures, modern save isolation');

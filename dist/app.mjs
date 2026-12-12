@@ -1,13 +1,17 @@
-import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa22';
-import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa22';
-import {installViewport} from './viewport.mjs?v=0.0.1-pwa22';
-import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa22';
-import {SYSTEMS,systemOf,gameFileTypes} from './systems.mjs?v=0.0.1-pwa22';
-import {EJSEngine} from './ejs-engine.mjs?v=0.0.1-pwa22';
-import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa22';
-import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa22';
-import {saveFilename,validateSave,migrateLibrary,listGames,importGame,getGame,getGameFile,removeGameROM,markPlayed,putGameRenderScale,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave,getGameSnapshot,putGameSnapshot,snapshotEntry,snapshotKey} from './library.mjs?v=0.0.1-pwa22';
-import {W,H,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,defaultLayout as factoryLayout,assignable,keyLabel,screenRatio,isShoulder,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa22';
+import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa23';
+import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa23';
+import {installViewport} from './viewport.mjs?v=0.0.1-pwa23';
+import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,findFreePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa23';
+import {SYSTEMS,systemOf,gameFileTypes} from './systems.mjs?v=0.0.1-pwa23';
+import {EJSEngine} from './ejs-engine.mjs?v=0.0.1-pwa23';
+import {SwitchEngine,switchAvailable} from './switch-engine.mjs?v=0.0.1-pwa23';
+import {PSPEngine} from './psp-engine.mjs?v=0.0.1-pwa23';
+import {PlayEngine} from './play-engine.mjs?v=0.0.1-pwa23';
+import {ThreeEngine} from './three-engine.mjs?v=0.0.1-pwa23';
+import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa23';
+import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa23';
+import {saveFilename,validateSave,migrateLibrary,listGames,importGame,getGame,getGameFile,removeGameROM,markPlayed,putGameRenderScale,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave,getGameSnapshot,putGameSnapshot,snapshotEntry,snapshotKey} from './library.mjs?v=0.0.1-pwa23';
+import {W,H,stickAxes,dualScreen,swapScreens,setBottomHidden,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,defaultLayout as factoryLayout,assignable,keyLabel,screenRatio,isShoulder,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa23';
 const $=s=>document.querySelector(s),board=$('#board'),STORAGE='court-touch-layout-v1',controlLayers=new Map();
 let ctx=board.getContext('2d');
 // Keep backing buffers independent of Safari's animated viewport. CSS scales the canvas.
@@ -78,7 +82,7 @@ function useLayout(layout,id){
  syncControls();
 }
 function refreshScreenButtons(){
- $('#screenActions').hidden=Boolean(state.system);
+ $('#screenActions').hidden=!dualScreen(state);
  $('#rows').textContent=state.system?'排列基础圆键':'将 ABXY 排成两行';
  $('#hideBottom').textContent=state.hideBottom?'显示下屏':'隐藏下屏';
  const menu=objectFor(state,'menu'),button=$('#exitFocus');
@@ -96,7 +100,7 @@ function releasePointers(){
 }
 function release(){lockedControls.clear();releasePointers();}
 function updated(){normalizeGeometry(state);if(!objectFor(state,selected))selected='dpad';release();save();check();updateReadout();}
-function swap(){if(state.system)return;remember();releasePointers();state.hideBottom=false;state.swapped=!state.swapped;$('#hideBottom').textContent='隐藏下屏';save();toast(state.swapped?'下屏放大，触控区域已移到大屏':'上屏放大，触控区域已移到小屏');}
+function swap(){if(!dualScreen(state))return;remember();releasePointers();swapScreens(state);$('#hideBottom').textContent='隐藏下屏';save();if(view==='editor')syncControls();toast(state.swapped?'下屏放大，触控区域已移到大屏':'上屏放大，触控区域已移到小屏');}
 $('#open').onclick=()=>requestEditor(selectedGame,'detail');
 $('#defaultLayout').onclick=()=>requestEditor(null,'settings');
 $('#exitFocus').onclick=openPause;
@@ -110,9 +114,9 @@ $('#resetLayout').onclick=()=>{
 };
 $('#swap').onclick=swap;
 $('#hideBottom').onclick=()=>{
- if(state.system)return;
+ if(!dualScreen(state))return;
  remember();
- state.hideBottom=!state.hideBottom;
+ setBottomHidden(state,!state.hideBottom);
  if(state.hideBottom&&screens(state).every(r=>r.id!==selected)&&['main','mini'].includes(selected))selected='dpad';
  updated();
  syncControls();
@@ -125,6 +129,13 @@ $('#stickMode').onchange=e=>{
  updated();
  syncControls();
 };
+$('#directionSource').onchange=e=>{
+ if(!state.directionSource)return;
+ remember();
+ state.directionSource=e.target.value;
+ updated();
+ syncControls();
+};
 $('#selected').onchange=e=>{selected=e.target.value;syncControls();};
 $('#undo').onclick=()=>{if(!history.length){toast('还没有可撤销的调整');return;}state=history.pop();updated();syncControls();toast('已撤销');};
 document.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>{remember();state=factoryLayout(state.system);if(b.dataset.preset==='large'){state.dpad={x:60,y:214,size:160,padding:0,opacity:100};state.faces.forEach(f=>{f.x+=2;f.y+=2;f.size=58;f.padding=0;});}updated();syncControls();toast('已切换预设，可用“撤销调整”恢复');});
@@ -134,7 +145,7 @@ function fields(){if(selected==='dpad'){
  return state.stickMode==='floating'?[size]:[size,['padding','触控半径外扩',0,64],['x','水平位置',0,W],['y','垂直位置',0,H]];
  }
  if(isCircle(selected))return[['circleSize','圆键统一直径',24,96],['padding','触控外扩（每边）',0,32],['x','水平位置',0,W],['y','垂直位置',0,H]];
- if(['main','mini'].includes(selected))return[['width','画面宽度（等比例）',80,state.system?Math.floor(H/screenRatio(state)):500],['x','水平位置',0,W],['y','垂直位置',0,H]];
+ if(['main','mini'].includes(selected))return[['width','画面宽度（等比例）',80,state.system?Math.floor(H/screenRatio(state,selected)):500],['x','水平位置',0,W],['y','垂直位置',0,H]];
  return [['width','按钮宽度',36,240],['height','按钮高度',24,100],['padding','触控外扩（每边）',0,30],['x','水平位置',0,W],['y','垂直位置',0,H]];}
 function fieldValue(key){return key==='circleSize'?state.circleSize:getObject()[key];}
 function setValue(key,n,min,max){const o=getObject();if(!Number.isFinite(n))return;n=Math.round(Math.max(min,Math.min(max,n)));
@@ -157,8 +168,8 @@ function syncControls(){refreshControlList();const container=$('#controls');cont
  }
  if(selected!=='dpad'||state.stickMode!=='floating')container.append(position);
  syncControlValues();syncEditor();check();}
-function updateReadout(){const o=getObject();let description;if(selected==='dpad')description=state.stickMode==='floating'?`摇杆直径 ${o.size} · 左半屏可起杆`:`摇杆直径 ${o.size} · 圆形触控直径 ${o.size+2*o.padding}`;else if(isCircle(selected))description=`圆键直径 ${state.circleSize} · 圆形触控直径 ${state.circleSize+2*o.padding} · 圆键大小同步`;else if(['main','mini'].includes(selected))description=`画面 ${o.width} × ${Math.round(o.width*screenRatio(state))}`;else description=`可见 ${o.width} × ${o.height} · ${isShoulder(selected)?'肩键':'顶部按键'}大小同步`;$('#sizeReadout').textContent=description;}
-function exportData(){return {app:'Web NDS',version:4,referenceSize:{width:W,height:H},device:'iPhone 17 Pro landscape',savedAt:new Date().toISOString(),layout:state,deltaMapping:deltaMapping(state),warnings:conflicts(state),note:state.system?undefined:'网页布局参数。deltaMapping 仅作固定摇杆的位置和尺寸参考。'};}
+function updateReadout(){const o=getObject();let description;if(selected==='dpad')description=state.stickMode==='floating'?`摇杆直径 ${o.size} · 左半屏可起杆`:`摇杆直径 ${o.size} · 圆形触控直径 ${o.size+2*o.padding}`;else if(isCircle(selected))description=`圆键直径 ${state.circleSize} · 圆形触控直径 ${state.circleSize+2*o.padding} · 圆键大小同步`;else if(['main','mini'].includes(selected))description=`画面 ${o.width} × ${Math.round(o.width*screenRatio(state,selected))}`;else description=`可见 ${o.width} × ${o.height} · ${isShoulder(selected)?'肩键':'顶部按键'}大小同步`;$('#sizeReadout').textContent=description;}
+function exportData(){return {app:'Web Arcade',version:4,referenceSize:{width:W,height:H},device:'iPhone 17 Pro landscape',savedAt:new Date().toISOString(),layout:state,deltaMapping:deltaMapping(state),warnings:conflicts(state),note:state.system?undefined:'网页布局参数。deltaMapping 仅作固定摇杆的位置和尺寸参考。'};}
 function json(){return JSON.stringify(exportData(),null,2);}
 $('#download').onclick=()=>{const blob=new Blob([json()],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Web-'+SYSTEMS[systemOf(state)].name+'-layout.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);toast('已导出；可把 JSON 文件发回聊天');};
 $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(json());toast('已复制完整布局参数');}catch{const t=$('#fallback');t.hidden=false;t.value=json();t.focus();t.select();toast('请长按下方文本框，选择全选并复制');}};
@@ -275,7 +286,7 @@ for(const type of ['pointerup','pointercancel','lostpointercapture'])document.ad
  if(e.pointerId===pressPointer)clearTouchPress();
 });
 window.addEventListener('blur',()=>{clearTouchPress();release();});
-const keyboard={c:'c',d:'z',e:'l2',r:'r2',Shift:'select',ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',z:'b',x:'a',a:'y',s:'x',q:'l',w:'r',Enter:'start'};
+const keyboard={c:'c',d:'z',e:'l2',r:'r2',t:'l3',g:'r3',Shift:'select',ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',z:'b',x:'a',a:'y',s:'x',q:'l',w:'r',Enter:'start'};
 window.addEventListener('keydown',e=>{
  if(busy||$('#rotateDialog').open||$('#gameDialog').open)return;
  if(e.key==='Escape'){
@@ -297,10 +308,11 @@ function updateActive(){
  active=new Set(keys);
  for(const inputs of lockedControls.values())for(const key of inputs)active.add(key);
  pressedControls.clear();
- let touch=null;
+ let touch=null,axes;
  for(const p of pointers.values()){
   const r=hit(state,p);
   if(r?.kind)pressedControls.add(r.id);
+  if(r?.kind==='dpad'&&state.directionSource&&state.directionSource!=='digital')axes=stickAxes(r,p);
   if(p.toggleTarget||r?.holdToggle)continue;
   for(const key of inputsAt(r,p))active.add(key);
   if(touch||!r?.touch)continue;
@@ -309,7 +321,7 @@ function updateActive(){
    y:Math.min(191,Math.max(0,Math.floor((p.y-r.y)/r.height*192)))
   };
  }
- engine.setInput(active,touch);
+ engine.setInput(active,touch,axes);
 }
 function circle(x,y,r,fill,stroke){ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1.5;ctx.stroke();}}
 function round(x,y,w,h,r,fill,stroke){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1;ctx.stroke();}}
@@ -338,9 +350,9 @@ function draw(){
  if(view==='game'&&engine.position&&!controlsDirty){requestAnimationFrame(draw);return;}
  controlsDirty=false;
  ctx.setTransform(board.width/W,0,0,board.height/H,0,0);
- ctx.fillStyle='#0d252e';
+ ctx.fillStyle='#101018';
  ctx.fillRect(0,0,W,H);
- for(const s of screens(state)){round(s.x-5,s.y-5,s.width+10,s.height+10,8,'#061b24','#2c5260');ctx.fillStyle='#0a2430';ctx.fillRect(s.x,s.y,s.width,s.height);
+ for(const s of screens(state)){round(s.x-2,s.y-2,s.width+4,s.height+4,4,'#0a0a12','#323144');ctx.fillStyle='#171726';ctx.fillRect(s.x,s.y,s.width,s.height);
   ctx.save();ctx.beginPath();ctx.rect(s.x,s.y,s.width,s.height);ctx.clip();
   if(engine.loaded&&layoutGameId===gameId){
    if(engine.position){
@@ -351,9 +363,9 @@ function draw(){
     ctx.drawImage(engine.screens[s.touch?1:0],s.x,s.y,s.width,s.height);
    }
   }
-  if(s.touch)for(const p of pointers.values())if(!p.toggleTarget&&contains(s,p)&&hit(state,p)?.id===s.id){ctx.strokeStyle='#c4ec72';ctx.lineWidth=2;ctx.beginPath();ctx.arc(p.x,p.y,12,0,Math.PI*2);ctx.stroke();}ctx.restore();
+  if(s.touch)for(const p of pointers.values())if(!p.toggleTarget&&contains(s,p)&&hit(state,p)?.id===s.id){ctx.strokeStyle='#b9a5ff';ctx.lineWidth=2;ctx.beginPath();ctx.arc(p.x,p.y,12,0,Math.PI*2);ctx.stroke();}ctx.restore();
  }
- if(view==='editor'&&state.editor.grid){ctx.strokeStyle='#b8e59628';ctx.lineWidth=.6;ctx.beginPath();for(let x=0;x<=W;x+=state.editor.gridSize){ctx.moveTo(x,0);ctx.lineTo(x,H);}for(let y=0;y<=H;y+=state.editor.gridSize){ctx.moveTo(0,y);ctx.lineTo(W,y);}ctx.stroke();}
+ if(view==='editor'&&state.editor.grid){ctx.strokeStyle='#c9bbff29';ctx.lineWidth=.6;ctx.beginPath();for(let x=0;x<=W;x+=state.editor.gridSize){ctx.moveTo(x,0);ctx.lineTo(x,H);}for(let y=0;y<=H;y+=state.editor.gridSize){ctx.moveTo(0,y);ctx.lineTo(W,y);}ctx.stroke();}
  const all=rects(state);
  const stickPointer=[...pointers.values()].find(p=>p.stick&&!p.ignored);
  const touchedStick=stickPointer&&hit(state,stickPointer);
@@ -367,28 +379,28 @@ function draw(){
    ctx.beginPath();ctx.moveTo(width,0);ctx.lineTo(width,height);ctx.stroke();ctx.setLineDash([]);
   }
  }
- for(const r of all){const mapped=r.kind==='dpad'?['up','down','left','right'].some(k=>active.has(k)):r.inputs.length>0&&r.inputs.every(k=>active.has(k));const on=pressedControls.has(r.id)||mapped;const isCombo=r.kind==='custom';const shade=r.color||(isCombo?(r.id==='comboA'?'lime':'blue'):'dark');let color=isCircle(r.id)?{dark:on?'#386772':'#163844',lime:'#c4ec72',blue:'#8ad6e8'}[shade]:(on?'#386772':'#163844');const ink=isCircle(r.id)&&shade!=='dark'?'#102a35':'#e9f3ed';
+ for(const r of all){const mapped=r.kind==='dpad'?['up','down','left','right'].some(k=>active.has(k)):r.inputs.length>0&&r.inputs.every(k=>active.has(k));const on=pressedControls.has(r.id)||mapped;const isCombo=r.kind==='custom';const shade=r.color||(isCombo?(r.id==='comboA'?'lime':'blue'):'dark');let color=isCircle(r.id)?{dark:on?'#645f8b':'#252b48',lime:'#c4ec72',blue:'#8ad6e8'}[shade]:(on?'#645f8b':'#252b48');const ink=isCircle(r.id)&&shade!=='dark'?'#102a35':'#e9f3ed';
   const mainContext=ctx,pad=6,ratio=board.width/W,lw=r.width+pad*2,lh=r.height+pad*2;
   let layer=controlLayers.get(r.id);if(!layer){const canvas=document.createElement('canvas');layer={canvas,context:canvas.getContext('2d')};controlLayers.set(r.id,layer);}
   const width=Math.ceil(lw*ratio),height=Math.ceil(lh*ratio);if(layer.canvas.width!==width||layer.canvas.height!==height){layer.canvas.width=width;layer.canvas.height=height;}
   const finger=r.kind==='dpad'&&touchedStick?stickPointer:null;
   const locked=lockedControls.has(r.id);
-  const layerKey=JSON.stringify([r.kind,r.label,r.customLabel,r.color,r.x,r.y,r.width,r.height,on,r.holdToggle,locked,finger?.x,finger?.y,r.kind==='dpad'?[...active].filter(k=>['up','down','left','right'].includes(k)):null]);
+  const layerKey=JSON.stringify([r.kind,r.label,state.system,r.customLabel,r.color,r.x,r.y,r.width,r.height,on,r.holdToggle,locked,finger?.x,finger?.y,r.kind==='dpad'?[...active].filter(k=>['up','down','left','right'].includes(k)):null]);
   if(layer.key!==layerKey){ctx=layer.context;ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,width,height);ctx.setTransform(width/lw,0,0,height/lh,-(r.x-pad)*width/lw,-(r.y-pad)*height/lh);
   if(r.kind==='dpad'){
    const cx=r.x+r.width/2,cy=r.y+r.height/2,R=r.width/2;
-   circle(cx,cy,R,'#0b232d','#416575');circle(cx,cy,R*.78,'#173844','#2c5260');circle(cx,cy,R*.2,'#1d4350');
+   circle(cx,cy,R,'#1b1b2d','#8588ab');circle(cx,cy,R*.78,'#28283e','#868cba');circle(cx,cy,R*.2,'#31314a');
    let vx=(active.has('right')?1:0)-(active.has('left')?1:0),vy=(active.has('down')?1:0)-(active.has('up')?1:0);
    if(finger){vx=(finger.x-cx)/R;vy=(finger.y-cy)/R;}const len=Math.hypot(vx,vy),factor=len?Math.min(1,len)*R*.52/len:0;
-   for(const [dx,dy]of [[0,-1],[1,0],[0,1],[-1,0]])circle(cx+dx*R*.88,cy+dy*R*.88,2,'#88adb7');
-   circle(cx+vx*factor,cy+vy*factor+3,R*.36,'#061b24');circle(cx+vx*factor,cy+vy*factor,R*.36,on?'#74b8c5':'#3d6674',on?'#c4ec72':'#8db1ba');
-  }else{ctx.save();const radius=['face','custom'].includes(r.kind)?r.width/2:12;round(r.x,r.y+3,r.width,r.height,radius,'#071c25');round(r.x,r.y,r.width,r.height,radius,color,on?'#e3ffbb':isCombo?null:'#2c5260');if(isCombo)drawCustomLabel(r,ink);else text(r.customLabel||r.label,r.x+r.width/2,r.y+r.height/2,r.kind==='face'?Math.min(26,r.width/Math.max(2,(r.customLabel||r.label).length*.65)):isShoulder(r.id)?21:12,ink,undefined,700);if(on){ctx.strokeStyle='#e3ffbb';ctx.lineWidth=2;ctx.beginPath();ctx.roundRect(r.x-2,r.y-2,r.width+4,r.height+4,radius+2);ctx.stroke();}ctx.restore();}
+   for(const [dx,dy]of [[0,-1],[1,0],[0,1],[-1,0]])circle(cx+dx*R*.88,cy+dy*R*.88,2,'#ccc7fa');
+   circle(cx+vx*factor,cy+vy*factor+3,R*.36,'#080811');circle(cx+vx*factor,cy+vy*factor,R*.36,on?'#b9a5ff':'#575874',on?'#c4ec72':'#b4aedc');
+  }else{ctx.save();const radius=['face','custom'].includes(r.kind)?r.width/2:Math.min(r.height/2,15);round(r.x,r.y+3,r.width,r.height,radius,'#080918');round(r.x,r.y,r.width,r.height,radius,color,on?'#f6f4ff':isCombo?null:'#868cba');if(isCombo)drawCustomLabel(r,ink);else text(r.customLabel||r.label,r.x+r.width/2,r.y+r.height/2,r.kind==='face'?Math.min(26,r.width/Math.max(2,(r.customLabel||r.label).length*.65)):isShoulder(r.id)?21:12,ink,undefined,700);if(on){ctx.strokeStyle='#f6f4ff';ctx.lineWidth=2;ctx.beginPath();ctx.roundRect(r.x-2,r.y-2,r.width+4,r.height+4,radius+2);ctx.stroke();}ctx.restore();}
   if(r.holdToggle)drawHoldIndicator(r,ink,locked);
   layer.key=layerKey;}
   ctx=mainContext;ctx.save();ctx.globalAlpha=state.controlsOpacity/100;ctx.drawImage(layer.canvas,r.x-pad,r.y-pad,lw,lh);ctx.restore();
  }
  if(view==='editor'){const bad=new Set(conflicts(state).flat());ctx.setLineDash([5,4]);for(const r of all){const f=expanded(r);ctx.fillStyle=bad.has(r.id)?'#ff9b6220':'#8ad6e80d';if(['dpad','face','custom'].includes(r.kind)){ctx.beginPath();ctx.arc(r.x+r.width/2,r.y+r.height/2,f.width/2,0,Math.PI*2);ctx.fill();}else ctx.fillRect(f.x,f.y,f.width,f.height);ctx.strokeStyle=bad.has(r.id)?'#ffb17f':'#8ad6e8';ctx.lineWidth=1;if(['dpad','face','custom'].includes(r.kind)){ctx.beginPath();ctx.arc(r.x+r.width/2,r.y+r.height/2,f.width/2,0,Math.PI*2);ctx.stroke();}else ctx.strokeRect(f.x,f.y,f.width,f.height);}ctx.setLineDash([]);}
- if(view==='editor'){const chosen=all.filter(r=>r.id===selected||multi.has(r.id)).concat(screens(state).filter(r=>r.id===selected));for(const r of chosen){ctx.strokeStyle='#c4ec72';ctx.lineWidth=2;if(['dpad','face','custom'].includes(r.kind)){ctx.beginPath();ctx.arc(r.x+r.width/2,r.y+r.height/2,r.width/2+5,0,Math.PI*2);ctx.stroke();}else ctx.strokeRect(r.x-5,r.y-5,r.width+10,r.height+10);}}
+ if(view==='editor'){const chosen=all.filter(r=>r.id===selected||multi.has(r.id)).concat(screens(state).filter(r=>r.id===selected));for(const r of chosen){ctx.strokeStyle='#b9a5ff';ctx.lineWidth=2;if(['dpad','face','custom'].includes(r.kind)){ctx.beginPath();ctx.arc(r.x+r.width/2,r.y+r.height/2,r.width/2+5,0,Math.PI*2);ctx.stroke();}else ctx.strokeRect(r.x-5,r.y-5,r.width+10,r.height+10);}}
  if(view==='editor'&&guides.length){ctx.strokeStyle='#f5c86a';ctx.lineWidth=1;ctx.setLineDash([4,3]);for(const g of guides){ctx.beginPath();if(g.axis==='x'){ctx.moveTo(g.value,0);ctx.lineTo(g.value,H);}else{ctx.moveTo(0,g.value);ctx.lineTo(W,g.value);}ctx.stroke();}ctx.setLineDash([]);}
  requestAnimationFrame(draw);
 }
@@ -397,7 +409,7 @@ let view='library',selectedGame=null,gameId=null,gameFile=null,busy=false;
 let editorReturn='detail',pendingRotation=null,backgroundPaused=false;
 let currentSave=null,topGame=null,canRecoverSave=false;
 const pages={library:'#libraryPage',detail:'#detailPage',saves:'#savesPage',settings:'#settingsPage'};
-const pageTitles={library:'Web NDS',detail:'游戏详情',saves:'存档',settings:'设置'};
+const pageTitles={library:'Web Arcade',detail:'游戏详情',saves:'存档',settings:'设置'};
 
 function showView(next){
  controlsDirty=true;
@@ -425,6 +437,8 @@ function refreshActions(){
  $('#forgetROM').disabled=busy||!hasROM;
  $('#resumeGame').disabled=busy||!engine.loaded;
  $('#saveSnapshot').disabled=busy||!engine.loaded;
+ $('#saveSnapshot').hidden=SYSTEMS[systemOf(selectedGame)].canSnapshot===false;
+ if(SYSTEMS[systemOf(selectedGame)].canBattery===false)$('#pauseExport').hidden=true;
  $('#readSave').disabled=busy;
  $('#viewSaves').disabled=busy;
  $('#launchSave').disabled=busy||!hasROM||!currentSave;
@@ -443,17 +457,30 @@ const gameName=game=>game?.name?.replace(/\.[^.]+$/,'')||'游戏';
 // Some iOS document providers only recognize a subset of ROM extensions.
 // Let the Files picker show all documents and validate the actual selection.
 const iosFiles=/iP(hone|ad|od)/i.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1;
-$('#romFile').accept=iosFiles?'':gameFileTypes;
+const switchOK=switchAvailable();
+const switchError='Switch 自制程序需要支持 WebGPU 和 Memory64 的浏览器';
+$('#romFile').accept=iosFiles?'':gameFileTypes.split(',').filter(x=>switchOK||x!=='.nro').join(',');
 for(const [id,system]of Object.entries(SYSTEMS)){
+ if(id==='switch'&&!switchOK)continue;
  const option=document.createElement('option');
  option.value=id;
  option.textContent=system.name;
  $('#layoutSystem').append(option);
+ const row=document.createElement('li');
+ const icon=document.createElement('img');
+ icon.alt='';
+ icon.src='consoles/'+id+'.webp';
+ const title=document.createElement('strong'),formats=document.createElement('span');
+ title.textContent=system.name;
+ formats.textContent=id==='switch'?'仅自制 .nro · 实验':system.extensions.map(ext=>'.'+ext).join('  ')+(system.experimental?'  · 实验':'');
+ row.append(icon,title,formats);
+ $('#supportedFormats').append(row);
 }
 let systemFilter='all';
 function platformFilter(available){
  const ids=Object.keys(SYSTEMS).filter(id=>available.some(g=>systemOf(g)===id));
  const nav=$('#systemFilter');
+ const scroll=nav.scrollLeft;
  nav.hidden=ids.length<2;
  if(nav.hidden||!ids.includes(systemFilter))systemFilter='all';
  nav.replaceChildren();
@@ -469,11 +496,19 @@ function platformFilter(available){
   };
   nav.append(item);
  }
+ nav.scrollLeft=scroll;
  return systemFilter==='all'?available:available.filter(g=>systemOf(g)===systemFilter);
 }
 function renderCover(target,game){
  target.replaceChildren();
- target.dataset.tint=String(parseInt(game.id.split('sha256-')[1]?.slice(0,2),16)%4);
+ const system=systemOf(game);
+ target.dataset.system=system;
+ const photo=document.createElement('img');
+ photo.alt='';
+ photo.src='consoles/'+system+'.webp';
+ photo.decoding='async';
+ photo.onerror=()=>{photo.hidden=true;};
+ target.append(photo);
  if(game.icon?.length===4096){
   const icon=document.createElement('canvas');
   icon.width=32;
@@ -484,7 +519,7 @@ function renderCover(target,game){
   pixels.data.set(game.icon);
   context.putImageData(pixels,0,0);
   target.append(icon);
- }else target.textContent=Array.from(gameName(game)).slice(0,2).join('');
+ }
 }
 async function refreshLibrary(){
  renderLibrary((await listGames()).filter(game=>game.hasROM));
@@ -496,10 +531,11 @@ function renderLibrary(games){
  if(topGame){
   $('#recentTitle').textContent=gameName(topGame);
   $('#recentSystem').textContent=SYSTEMS[systemOf(topGame)].name;
-  $('#recentSystem').hidden=$('#systemFilter').hidden&&systemOf(topGame)==='nds';
+  $('#recentAction').textContent=SYSTEMS[systemOf(topGame)].canSnapshot===false?'启动游戏':'继续上次';
   renderCover($('#recentCover'),topGame);
  }
  $('#libraryEmpty').hidden=available.length>0;
+ $('#gameCount').textContent=String(available.length);
  const grid=$('#gameGrid');
  grid.replaceChildren();
  for(const game of available){
@@ -513,13 +549,10 @@ function renderLibrary(games){
   renderCover(cover,game);
   title.className='game-card-title';
   title.textContent=gameName(game);
-  card.append(cover,title);
-  if(!$('#systemFilter').hidden||systemOf(game)!=='nds'){
-   const tag=document.createElement('span');
-   tag.className='platform-name';
-   tag.textContent=SYSTEMS[systemOf(game)].name;
-   card.append(tag);
-  }
+  const tag=document.createElement('span');
+  tag.className='platform-name';
+  tag.textContent=SYSTEMS[systemOf(game)].name;
+  card.append(cover,title,tag);
   card.onclick=()=>{if(!busy)openDetail(game);};
   grid.append(card);
  }
@@ -528,7 +561,11 @@ function renderLibrary(games){
 function openDetail(game){
  selectedGame=game;
  currentSave=null;
- $('#detailSystem').textContent=SYSTEMS[systemOf(game)].name;
+ const platform=SYSTEMS[systemOf(game)];
+ $('#detailStatus').textContent=game.system==='switch'?'仅限自制程序 · 使用 2 号手柄 · 不支持存档':'';
+ $('#detailSystem').textContent=platform.name+(platform.experimental?' · 实验':'');
+ $('#playLabel').textContent=game.lastPlayed&&platform.canSnapshot!==false?'继续游戏':'启动游戏';
+ $('#readSave').hidden=$('#viewSaves').hidden=platform.canBattery===false;
  $('#detailTitle').textContent=gameName(game);
  $('#forgetROM').hidden=!game.hasROM;
  renderCover($('#detailCover'),game);
@@ -567,10 +604,26 @@ async function initializeLibrary(){
  }catch(error){$('#libraryStatus').textContent='游戏库暂不可用：'+error.message;}
  refreshOriginalLayoutAction();
  if(layoutNotice)toast(layoutNotice);
+ // On static hosts only a navigation controlled by our own service worker
+ // can opt in to threaded WebAssembly. Consume the intent exactly once.
+ let intent;
+ try{
+  intent=JSON.parse(sessionStorage.getItem(launchKey));
+  sessionStorage.removeItem(launchKey);
+ }catch{}
+ if(intent?.id&&Date.now()-intent.time<90000){
+  const game=await getGame(intent.id);
+  if(game?.hasROM&&SYSTEMS[systemOf(game)].threaded){
+   openDetail(game);
+   if(threadSupport())requestPlay(game,intent.restart);
+   else{unavailableThreads=true;$('#detailStatus').textContent=threadError;}
+  }
+ }
 }
 
 let backgroundSaveWarning='';
 async function persistCurrent({pause=false,captureState=false}={}){
+ if(SYSTEMS[engine.context?.system]?.canSnapshot===false)captureState=false;
  try{
   if(engine.loaded)await (pause?engine.pause({persist:true,captureState}):engine.save({captureState}));
   else if(engine.faulted&&gameId){
@@ -614,13 +667,15 @@ const engineEvents={
 };
 const ndsEngine=new NDSEngine(engineEvents);
 let engine=ndsEngine,preparedEngine=null;
+const engines={psp:PSPEngine,switch:SwitchEngine,ps2:PlayEngine,'3ds':ThreeEngine};
 function prepareEngine(game,restart){
  preparedEngine?.stop();
  preparedEngine=null;
  if(systemOf(game)==='nds'){ndsEngine.setMuted(muted);ndsEngine.sound();}
  else if(gameId===game.id&&engine.loaded&&!restart)engine.sound();
  else{
-  preparedEngine=new EJSEngine({...engineEvents,container:$('#canvasWrap'),onStatus:message=>$('#coreStatus').textContent=message});
+  const Engine=engines[systemOf(game)]||EJSEngine;
+  preparedEngine=new Engine({...engineEvents,container:$('#canvasWrap'),onStatus:message=>{if($('#loadingDialog').open)$('#coreStatus').textContent=message;else toast(message);}});
   preparedEngine.setMuted(muted);
   preparedEngine.sound();
  }
@@ -629,8 +684,10 @@ function clearPrepared(){
  preparedEngine?.stop();
  preparedEngine=null;
 }
+let preparingThreads;
 function cancelCoreLoad(){
- if(engine instanceof EJSEngine&&!engine.loaded)engine.controller?.abort(Error('已取消启动'));
+ if(preparingThreads){preparingThreads.abort(Error('已取消启动'));return;}
+ if(engine!==ndsEngine&&!engine.loaded)engine.controller?.abort(Error('已取消启动'));
 }
 $('#cancelCore').onclick=cancelCoreLoad;
 $('#loadingDialog').addEventListener('cancel',e=>{e.preventDefault();cancelCoreLoad();});
@@ -679,7 +736,8 @@ $('#pauseControls').onclick=()=>{
 };
 $('#saveSnapshot').onclick=()=>runBusy(async()=>{
  if(!engine.loaded)return;
- if(engine instanceof EJSEngine&&!engine.started)throw Error('请先继续游戏，再保存快照');
+ if(SYSTEMS[systemOf(selectedGame)].canSnapshot===false)return;
+ if(engine!==ndsEngine&&!engine.started)throw Error('请先继续游戏，再保存快照');
  await persistCurrent({captureState:true});
  backgroundSaveWarning='';
  toast('快照已保存');
@@ -691,7 +749,7 @@ async function returnToLibrary(){
   if(!await flushLayout())throw Error('请先保存布局');
   await persistCurrent({captureState:true});
   await engine.saveWrites;
-  if(engine instanceof EJSEngine){
+  if(engine!==ndsEngine){
    engine.stop();
    gameId=gameFile=null;
    engine=ndsEngine;
@@ -762,8 +820,34 @@ portraitQuery?.addEventListener?.('change',()=>{
  viewport.anchor();
 });
 
+const launchKey='arcade:launch:'+new URL('.',import.meta.url).pathname;
+const threadError='此浏览器未启用多线程所需的共享内存，请用支持跨源隔离的浏览器打开';
+const threadSupport=()=>globalThis.crossOriginIsolated&&typeof SharedArrayBuffer==='function';
+let unavailableThreads=false;
+async function prepareThreads(game,restart){
+ if(unavailableThreads||!navigator.serviceWorker)throw Error(threadError);
+ $('#loadingTitle').textContent='正在准备 '+SYSTEMS[systemOf(game)].name;
+ $('#coreStatus').textContent='首次启用多线程，需要重新载入页面';
+ $('#loadingDialog').showModal();
+ const ctl=new AbortController();
+ preparingThreads=ctl;
+ try{
+  await activeWorker(await registration(),ctl.signal);
+  if(!await flushLayout())throw Error('布局尚未保存');
+  await persistCurrent();
+  ctl.signal.throwIfAborted();
+  try{sessionStorage.setItem(launchKey,JSON.stringify({time:Date.now(),id:game.id,restart}));}
+  catch{throw Error('请手动刷新页面以启用多线程');}
+  location.reload();
+ }finally{
+  preparingThreads=null;
+  if($('#loadingDialog').open)$('#loadingDialog').close();
+ }
+}
 function requestPlay(game,restart=false){
  if(busy||!game?.hasROM)return;
+ if(systemOf(game)==='switch'&&!switchOK){toast(switchError);return;}
+ if(SYSTEMS[systemOf(game)].threaded&&!threadSupport())return runBusy(()=>prepareThreads(game,restart));
  backgroundPaused=false;
  backgroundSaveWarning='';
  prepareEngine(game,restart);
@@ -883,7 +967,8 @@ function originalLayout(){
 }
 function refreshOriginalLayoutAction(){
  const system=$('#layoutSystem').value||'nds';
- $('#defaultLayout').textContent=SYSTEMS[system].name+' 默认按键布局';
+ $('#platformPhoto').src='consoles/'+system+'.webp';
+ $('#defaultLayoutLabel').textContent=SYSTEMS[system].name+' 默认按键布局';
  $('#restoreOriginalLayout').hidden=system!=='nds'||!originalLayout();
 }
 $('#layoutSystem').onchange=refreshOriginalLayoutAction;
@@ -907,6 +992,7 @@ $('#romFile').onchange=e=>{
  if(!file)return;
  return runBusy(async()=>{
   await libraryReady;
+  if(!switchOK&&/\.nro$/i.test(file.name))throw Error(switchError);
   $('#libraryStatus').textContent='正在导入…';
   try{
    const game=await importGame(file,defaultLayout,percent=>{$('#libraryStatus').textContent='正在导入 · '+percent+'%';});
@@ -992,7 +1078,7 @@ $('#saveFile').onchange=e=>{
  restoreTarget=null;
  if(!file||!game)return;
  return runBusy(async()=>{
-  if(!file.size||file.size>16777216)throw Error('存档尺寸不正确');
+  if(!file.size||file.size>(SYSTEMS[systemOf(game)].maxSave||16777216))throw Error('存档尺寸不正确');
   if(!file.name.toLowerCase().endsWith(SYSTEMS[systemOf(game)].saveExt))throw Error('请选择 '+SYSTEMS[systemOf(game)].saveExt+' 存档');
   const bytes=new Uint8Array(await file.arrayBuffer());
   if(!validateSave(game.id,bytes))throw Error('请选择有效的 '+SYSTEMS[systemOf(game)].saveExt+' 存档');
@@ -1019,7 +1105,7 @@ function pauseInBackground(){
  if(shouldSave){
   backgroundSaveWarning='';
   void persistCurrent({pause:true,captureState:true}).catch(()=>{
-   backgroundSaveWarning='最新快照未能保存';
+   backgroundSaveWarning=SYSTEMS[systemOf(selectedGame)].canSnapshot===false?'游戏内存档未能写入':'最新快照未能保存';
    if(!engine.faulted)$('#gameStatus').textContent=backgroundSaveWarning;
   });
  }else if(engine.running)engine.pause();
@@ -1042,15 +1128,17 @@ document.addEventListener('visibilitychange',()=>{
  else returnFromBackground();
 });
 window.addEventListener('pageshow',e=>{if(e.persisted)returnFromBackground();});
-const BUILD='0.0.1-pwa22';
+const BUILD='0.0.1-pwa23';
 let swRegistration,allowUpdateReload=false;
 function askWorker(worker,message){return new Promise((resolve,reject)=>{if(!worker){reject(Error('离线服务尚未准备好'));return;}const channel=new MessageChannel(),timer=setTimeout(()=>{channel.port1.close();reject(Error('离线服务响应超时'));},30000);channel.port1.onmessage=({data})=>{clearTimeout(timer);channel.port1.close();resolve(data);};worker.postMessage(message,[channel.port2]);});}
 async function registration(){if(!('serviceWorker' in navigator))throw Error('此浏览器不支持离线缓存');return swRegistration||=await navigator.serviceWorker.register('sw.js',{updateViaCache:'none'});}
-async function activeWorker(reg){
+async function activeWorker(reg,signal){
+ if(!reg)throw Error('浏览器未启用应用缓存');
  // A parent service worker can already be ready while this app is installing.
- const deadline=Date.now()+25000;
+ const deadline=Date.now()+60000;
  while(reg.active?.state!=='activated'){
-  if(Date.now()>=deadline)throw Error('首次离线缓存未完成');
+  signal?.throwIfAborted();
+  if(Date.now()>=deadline)throw Error('应用文件准备超时，请检查网络并重试');
   await new Promise(resolve=>setTimeout(resolve,100));
  }
  return reg.active;
@@ -1065,7 +1153,7 @@ async function checkAppFiles(report=false){
   if(!result.ready)message='缓存不完整或损坏，请联网后重新检查';
   else if(report)message='应用文件校验通过';
  }catch(error){message=error.message;}
- if(report||!status.textContent)status.textContent=message;
+ if(report)status.textContent=message;
 }
 async function waitForUpdate(reg){if(reg.waiting)return reg.waiting;await reg.update();if(reg.waiting)return reg.waiting;if(!reg.installing)return null;const installing=reg.installing;return await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('新版下载超时，请保持联网后重试')),60000);const done=()=>{if(installing.state==='installed'){clearTimeout(timer);resolve(reg.waiting);}else if(installing.state==='redundant'){clearTimeout(timer);reject(Error('新版校验失败，请稍后重试'));}};installing.addEventListener('statechange',done);done();});}
 navigator.serviceWorker?.addEventListener?.('controllerchange',()=>{if(allowUpdateReload){allowUpdateReload=false;location.reload();}});
@@ -1123,6 +1211,8 @@ function drawCustomLabel(r,color='#102a35'){const cx=r.x+r.width/2,cy=r.y+r.heig
 function syncSelection(){$('#selectionCount').textContent='已选 '+multi.size+' 个按键';$('#multiSelect').setAttribute('aria-pressed',multiMode);for(const el of document.querySelectorAll('[data-select-control]'))el.checked=multi.has(el.dataset.selectControl);}
 function syncEditor(){
  $('#stickMode').value=state.stickMode;
+ $('#directionOptions').hidden=!state.directionSource;
+ $('#directionSource').value=state.directionSource||'digital';
  $('#gridEnabled').checked=state.editor.grid;$('#snapEnabled').checked=state.editor.snap;$('#gridStep').value=state.editor.gridSize;
  const editable=isCircle(selected);$('#customEditor').hidden=!editable;
  $('#holdToggle').checked=editable&&getObject().holdToggle===true;
