@@ -15,6 +15,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 from graphics import build_graphics_elf
 from particles import build_cpu_elf
+from poll import build_poll_elf
 from probe import build_elf, WORKER
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -119,6 +120,10 @@ def check_frames(page, ext, mode='standard', feedback=False):
             return gl.drawingBufferWidth===640 && gl.drawingBufferHeight===480 &&
                    !attrs.antialias && !attrs.depth;
         }""")
+    check_pixels(page, graphics, feedback)
+
+
+def check_pixels(page, graphics, feedback):
     colors = []
     for _ in range(10):
         frame = Image.open(BytesIO(page.screenshot()))
@@ -135,11 +140,17 @@ def check_frames(page, ext, mode='standard', feedback=False):
                 assert samples == [(65, 223, 48), (34, 112, 239),
                                    (65, 223, 48), (236, 85, 56),
                                    (242, 190, 63), (236, 85, 56)], samples
+                # Verify both sides of the flat-color seam, the gap between
+                # strips, and both triangles of the final column.
+                cyan, orange = (30, 76, 196), (240, 155, 36)
+                strip = [frame.getpixel((x, y))[:3] for x, y in
+                         [(83, 200), (84, 200), (130, 200), (145, 200), (204, 192), (207, 208)]]
+                assert strip == [cyan, orange, (17, 19, 23), cyan, orange, orange], strip
             colors.append(rgb)
         if len(set(colors)) >= 2:
             break
         page.wait_for_timeout(200)
-    print(mode, ext, "center pixels:", colors)
+    print("center pixels:", colors)
     assert len(set(colors)) >= 2, "Expected two distinct frames"
 
 
@@ -346,13 +357,35 @@ def exercise(context, url, folder):
     select_iso('feedback.iso')
     check_frames(page, 'iso', 'ios', feedback=True)
     page.evaluate('engine.stop()')
+    # Verify the EE optimization actually runs, then wake the guest between
+    # slices. Ordinary MMIO-based VBlank waits must continue to draw normally.
+    (folder / 'poll.iso').write_bytes(build_iso(build_poll_elf()))
+    select_iso('poll.iso')
+    page.evaluate("boot('iso','ios')")
+    page.wait_for_function("engine.module.getWebMetric(5)>0", timeout=15000)
+    page.evaluate("engine.pause()")
+    page.wait_for_function("!engine.module.webTransitionPending()")
+    folded = page.evaluate("""()=>{
+        const vm=engine.module, words=vm.HEAPU32, matches=[];
+        for(let i=words.indexOf(0x4ba72f31);i>=0;i=words.indexOf(0x4ba72f31,i+1)){
+            if(words[i+1]===0x5e3c9d76 && words[i+2]===0)matches.push(i);
+        }
+        if(matches.length!==1)throw Error('Missing or ambiguous homebrew RAM flag');
+        Atomics.store(words,matches[0]+2,1);
+        return vm.getWebMetric(5);
+    }""")
+    page.evaluate('engine.resume()')
+    check_pixels(page, True, False)
+    assert page.evaluate('engine.module.getWebMetric(5)') == folded
+    page.evaluate('engine.stop()')
+    print('Verified EE polling, RAM wake-up and subsequent MMIO updates')
     # Simulate an offline launch immediately after updating the app shell,
     # with the previous version of the optional iOS core still in Cache Storage.
     if previous := os.getenv('PLAY_IOS_PREVIOUS_DIR'):
         shutil.copytree(previous, folder / 'old')
         page.evaluate("""async ()=>{
-            await caches.delete('web-nds-play:/play-ios/:c15873b5-ios3');
-            const cache=await caches.open('web-nds-play:/play-ios/:c15873b5-ios2');
+            await caches.delete('web-nds-play:/play-ios/:c15873b5-ios4');
+            const cache=await caches.open('web-nds-play:/play-ios/:c15873b5-ios3');
             for(const name of ['Play.js','Play.wasm'])
                 await cache.put(new URL('play-ios/'+name,location),await fetch('old/'+name));
         }""")

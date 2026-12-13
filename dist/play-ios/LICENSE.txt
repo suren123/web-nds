@@ -1,4 +1,4 @@
-Web Arcade iOS 3, based on https://github.com/jpd002/Play-/tree/c15873b5
+Web Arcade iOS 4, based on https://github.com/jpd002/Play-/tree/c15873b5
 
 Modified Wasm calls, output context and optional EE clock. See scripts/play-mobile.patch.
 

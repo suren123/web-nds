@@ -1,6 +1,6 @@
 // One dedicated worker per game. The verified upstream module owns its
 // Emscripten pthreads, canvas and transient virtual filesystem for this session.
-import {packThreeSave,unpackThreeSave} from './three-assets.mjs?v=0.0.1-pwa30';
+import {packThreeSave,unpackThreeSave} from './three-assets.mjs?v=0.0.1-pwa31';
 
 const ROOT='/gaemboy/3ds/saves/Azahar/';
 const STATE='/tmp/game.state';

@@ -156,6 +156,7 @@ def exercise(context, base, folder, served):
             expect(loc('#ps2Rates')).to_contain_text('内核耗时')
             expect(loc('#ps2Rates')).to_contain_text('超时帧')
             expect(loc('#ps2Rates')).to_contain_text('EE 合并')
+            expect(loc('#ps2Rates')).to_contain_text('空转合并')
         else:
             expect(loc('#ps2Rates')).not_to_contain_text('内核耗时')
         assert page.evaluate("(async()=> (await caches.keys()).some(key=>key.includes('/play-ios/')))()") == ios

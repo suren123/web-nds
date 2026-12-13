@@ -1,4 +1,4 @@
-import {SYSTEMS,detectSystem,fileExtension} from './systems.mjs?v=0.0.1-pwa30';
+import {SYSTEMS,detectSystem,fileExtension} from './systems.mjs?v=0.0.1-pwa31';
 
 const DB='court-nds-v1';
 let opening;
@@ -138,7 +138,7 @@ export async function romIdentity(file,onProgress=()=>{}){
  // platform must never open the original game's save, layout or snapshot.
  const prefix=system==='nds'?'':system+'-';
  return new Promise((resolve,reject)=>{
-  const worker=new Worker('hash-worker.mjs?v=0.0.1-pwa30',{type:'module'});
+  const worker=new Worker('hash-worker.mjs?v=0.0.1-pwa31',{type:'module'});
   const stop=()=>{clearTimeout(timeout);worker.terminate();};
   let timeout;
   const resetTimer=()=>{

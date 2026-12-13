@@ -97,25 +97,26 @@ try {
  }
  // No extra per-frame WebAssembly imports. Compute per-frame work and
  // coverage from the same active window, even when native counters wrap.
- let prior=[0xffff0000,0xfffffff0,15,0xffffe000,0xffffa000],calls=0;
+ let prior=[0xffff0000,0xfffffff0,15,0xffffe000,0xffffa000,0xfffffff0],calls=0;
  engine.module.getWebMetric=i=>{calls++;return prior[i];};
  engine.module.getWebGroups=()=>8;
  engine.resume();
  engine.presentFrame();
- assert.equal(calls,5);
+ assert.equal(calls,6);
  for(let i=1;i<30;i++){
   time+=100;
   engine.presentFrame();
  }
- assert.equal(calls,5);
- prior=prior.map((n,i)=>(n+[2560000,160,40,150000,117000][i])>>>0);
+ assert.equal(calls,6);
+ prior=prior.map((n,i)=>(n+[2560000,160,40,150000,117000,100000][i])>>>0);
  time+=100;
  ticks+=160;
  engine.presentFrame();
- assert.equal(calls,10);
+ assert.equal(calls,12);
  assert.equal(engine.rates.workMs,16);
  assert.equal(engine.rates.overBudget,25);
  assert.equal(engine.rates.groupCoverage,78);
+ assert.equal(engine.rates.idleFold,40);
  engine.pause();
  time+=5000;
  engine.resume();
@@ -124,6 +125,18 @@ try {
  engine.presentFrame();
  assert.equal(engine.rates.workMs,undefined);
  assert.equal(engine.rates.groupCoverage,undefined);
+ assert.equal(engine.rates.idleFold,undefined);
+ engine.pause();
+ engine.previousIOS=true;
+ calls=0;
+ engine.resume();
+ engine.presentFrame();
+ time+=3000;
+ prior=prior.map((n,i)=>(n+[900000,30,20,100,85,500][i])>>>0);
+ engine.presentFrame();
+ assert.equal(calls,10);
+ assert.equal(engine.rates.groupCoverage,85);
+ assert.equal(engine.rates.idleFold,undefined);
  engine.pause();
 } finally {
  engine.stop();

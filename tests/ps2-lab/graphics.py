@@ -99,6 +99,19 @@ def build_graphics_elf(rows=8, feedback=False) -> bytearray:
         palette(0x803FBEF2)
         sample(128)
 
+        # One batch of flat-shaded triangles. Reuse shared edges, except
+        # when the new flat color changes or XYZ3 starts another strip.
+        register(0, 6)
+        register(1, 0x80171311)
+        register(5, (48 << 4) | (168 << 20))
+        register(5, (212 << 4) | (200 << 20))
+        register(0, 4)
+        for left in (52, 144):
+            for col in range(17):
+                register(1, 0x80C44C1E if col <= 8 else 0x80249BF0)
+                for y in (172, 196):
+                    register(5 if col else 0x0D, ((left + 4*col) << 4) | (y << 20))
+
     qwc = len(packet) // 16
     assert qwc < 0x8000
     pack_into('<H', packet, 0, 0x8000 | (qwc - 1))  # EOP and NLOOP

@@ -1,17 +1,17 @@
-import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa30';
-import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa30';
-import {installViewport} from './viewport.mjs?v=0.0.1-pwa30';
-import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,addCircle,moveToCircle,setTopKey,pausePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa30';
-import {SYSTEMS,systemOf,gameFileTypes} from './systems.mjs?v=0.0.1-pwa30';
-import {EJSEngine} from './ejs-engine.mjs?v=0.0.1-pwa30';
-import {SwitchEngine,switchAvailable} from './switch-engine.mjs?v=0.0.1-pwa30';
-import {PSPEngine} from './psp-engine.mjs?v=0.0.1-pwa30';
-import {PlayEngine,iosWebKit,playMode} from './play-engine.mjs?v=0.0.1-pwa30';
-import {ThreeEngine} from './three-engine.mjs?v=0.0.1-pwa30';
-import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa30';
-import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa30';
-import {saveFilename,validateSave,migrateLibrary,listGames,importGame,getGame,getGameFile,removeGameROM,markPlayed,putGameRenderScale,putPS2Mode,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave,getGameSnapshot,putGameSnapshot,snapshotEntry,snapshotKey} from './library.mjs?v=0.0.1-pwa30';
-import {W,H,playLayout,stickAxes,dualScreen,swapScreens,setBottomHidden,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,defaultLayout as factoryLayout,assignable,keyLabel,screenRatio,isShoulder,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa30';
+import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa31';
+import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa31';
+import {installViewport} from './viewport.mjs?v=0.0.1-pwa31';
+import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,addCircle,moveToCircle,setTopKey,pausePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa31';
+import {SYSTEMS,systemOf,gameFileTypes} from './systems.mjs?v=0.0.1-pwa31';
+import {EJSEngine} from './ejs-engine.mjs?v=0.0.1-pwa31';
+import {SwitchEngine,switchAvailable} from './switch-engine.mjs?v=0.0.1-pwa31';
+import {PSPEngine} from './psp-engine.mjs?v=0.0.1-pwa31';
+import {PlayEngine,iosWebKit,playMode} from './play-engine.mjs?v=0.0.1-pwa31';
+import {ThreeEngine} from './three-engine.mjs?v=0.0.1-pwa31';
+import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa31';
+import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa31';
+import {saveFilename,validateSave,migrateLibrary,listGames,importGame,getGame,getGameFile,removeGameROM,markPlayed,putGameRenderScale,putPS2Mode,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave,getGameSnapshot,putGameSnapshot,snapshotEntry,snapshotKey} from './library.mjs?v=0.0.1-pwa31';
+import {W,H,playLayout,stickAxes,dualScreen,swapScreens,setBottomHidden,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,defaultLayout as factoryLayout,assignable,keyLabel,screenRatio,isShoulder,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa31';
 const $=s=>document.querySelector(s),board=$('#board'),STORAGE='court-touch-layout-v1',controlLayers=new Map();
 let ctx=board.getContext('2d');
 const playSurface=globalThis.getComputedStyle?.(board).getPropertyValue('--play-surface').trim()||'#173544';
@@ -779,7 +779,8 @@ function openPause(){
   $('#ps2Rates').textContent+=`\n${platform}${rates.worker?'独立渲染':'兼容渲染'} · 图形等待 ${rates.wait}% · 每帧 ${rates.draws} 次绘制`;
   if(rates.workMs!==undefined){
    $('#ps2Rates').textContent+=`\n内核耗时 ${rates.workMs.toFixed(1)} ms/帧 · 超时帧 ${rates.overBudget}%`;
-   if(rates.groupCoverage!==undefined)$('#ps2Rates').textContent+=` · EE 合并 ${rates.groupCoverage}%`;
+   if(rates.groupCoverage!==undefined)$('#ps2Rates').textContent+=`\nEE 合并 ${rates.groupCoverage}%`;
+   if(rates.idleFold!==undefined)$('#ps2Rates').textContent+=` · 空转合并 ${rates.idleFold}%`;
   }
  }
  $('#gameStatus').textContent=engine.faulted?'游戏已停止，请返回游戏库重新打开':backgroundSaveWarning;
@@ -1195,7 +1196,7 @@ document.addEventListener('visibilitychange',()=>{
  else returnFromBackground();
 });
 window.addEventListener('pageshow',e=>{if(e.persisted)returnFromBackground();});
-const BUILD='0.0.1-pwa30';
+const BUILD='0.0.1-pwa31';
 let swRegistration,allowUpdateReload=false;
 function askWorker(worker,message){return new Promise((resolve,reject)=>{if(!worker){reject(Error('离线服务尚未准备好'));return;}const channel=new MessageChannel(),timer=setTimeout(()=>{channel.port1.close();reject(Error('离线服务响应超时'));},30000);channel.port1.onmessage=({data})=>{clearTimeout(timer);channel.port1.close();resolve(data);};worker.postMessage(message,[channel.port2]);});}
 async function registration(){if(!('serviceWorker' in navigator))throw Error('此浏览器不支持离线缓存');return swRegistration||=await navigator.serviceWorker.register('sw.js',{updateViaCache:'none'});}

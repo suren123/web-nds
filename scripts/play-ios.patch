@@ -217,25 +217,26 @@
 +	m_frameLimiter.ResetTiming();
 --- a/Source/ee/EeExecutor.cpp
 +++ b/Source/ee/EeExecutor.cpp
-@@ -1,0 +2,4 @@
+@@ -1,0 +2,5 @@
 +#include "Jitter_CodeGen_Wasm.h"
 +#include <atomic>
++#include <cstring>
 +#include <algorithm>
 +#include "offsetof_def.h"
-@@ -38,0 +43,2 @@
+@@ -38,0 +44,2 @@
 +std::atomic<int> webActiveGroups{0};
-+std::atomic<uint32> webEeCycles{0}, webGroupedCycles{0};
-@@ -131,0 +138,2 @@
++std::atomic<uint32> webEeCycles{0}, webGroupedCycles{0}, webFoldedCycles{0};
+@@ -131,0 +139,2 @@
 +	ResetGroups();
 +	m_compiledBytes = 0;
-@@ -132,0 +141,2 @@
+@@ -132,0 +142,2 @@
 +	m_recent.clear();
 +	m_retained = 0;
-@@ -142,0 +153,3 @@
+@@ -142,0 +154,3 @@
 +	if(!m_groups.empty()) ResetGroups();
 +	else m_generation++;
 +	if(start == 0 && end >= PS2::EE_RAM_SIZE) m_compiledBytes = 0;
-@@ -230 +243,19 @@
+@@ -230 +244,19 @@
 -	result->Compile();
 +	// Later match code should remain eligible even after a long boot.
 +	// Evict translation metadata in FIFO order, never active Wasm code.
@@ -256,7 +257,130 @@
 +		m_recent.push_back({std::make_shared<Body>(std::move(body)), bytes});
 +		result->webBody = m_recent.back().body;
 +	}
-@@ -380,0 +412,261 @@
+@@ -380,0 +413,398 @@
++
++// EE, IOP and DMA advance serially in a VM slice. Only combine complete
++// iterations within this slice. Never cross a timer/interrupt boundary.
++// A missed guard simply resumes the ordinary translated program.
++bool CEeExecutor::MatchesPoll(const Poll& poll) const
++{
++	const auto& state = m_context.m_State;
++	if(poll.pc != state.nPC || poll.generation != m_generation ||
++	   state.nDelayedJumpAddr != MIPS_INVALID_PC || state.nHasException) return false;
++	for(uint32 mask = poll.registerMask; mask; mask &= mask - 1)
++	{
++		const auto i = __builtin_ctz(mask);
++		if(std::memcmp(&poll.registers[i], &state.nGPR[i], sizeof(uint128))) return false;
++	}
++	for(uint32 i = 0; i < poll.words; ++i)
++	{
++		const auto& read = poll.reads[i];
++		uint32 value;
++		std::memcpy(&value, m_ram + read.address, sizeof(value));
++		if(value != read.value) return false;
++	}
++	return true;
++}
++
++bool CEeExecutor::InspectPollBlock(Poll& poll, const CBasicBlock& block) const
++{
++	const auto begin = block.GetBeginAddress(), end = block.GetEndAddress();
++	if(begin < 0x100000 || end < begin + 4 || end >= PS2::EE_RAM_SIZE ||
++	   end - begin > 44 || ((begin | end) & 3) || !m_context.m_pageLookup) return false;
++
++	// Verify that these are the bytes of the cached translation. Decline
++	// overrides, breakpoints, stale code, and any non-NOP delay slot.
++	const auto size = end - begin + 4;
++	const auto digest = XXH3_128bits(m_ram + begin, size);
++	uint128 key;
++	std::memcpy(&key, &digest, sizeof(key));
++	auto it = m_cachedBlocks.find({key, size});
++	if(it == m_cachedBlocks.end() || it->second->WebEntry() != block.WebEntry()) return false;
++
++	// Track only the low 32 bits needed to validate effective addresses.
++	// The original Wasm runs every instruction during discovery, including
++	// branches, sign extension and stack operations.
++	const auto& state = m_context.m_State;
++	uint32 low[32] = {}, assigned = 0;
++	for(uint32 i = 1; i < 32; i++) low[i] = state.nGPR[i].nV0;
++	for(uint32 pc = begin; pc <= end; pc += 4)
++	{
++		uint32 inst;
++		std::memcpy(&inst, m_ram + pc, sizeof(inst));
++		const uint32 op = inst >> 26, rs = (inst >> 21) & 31, rt = (inst >> 16) & 31;
++		const uint32 rd = (inst >> 11) & 31, fn = inst & 63;
++		const uint32 imm = static_cast<int16>(inst);
++		if(pc == end) return inst == 0;
++		poll.registerMask |= (1U << rs) | (1U << rt);
++		if(pc == end - 4)
++		{
++			// Ordinary equality/signed branches, JR and JALR only.
++			if(op >= 4 && op <= 7) continue;
++			if(op != 0 || (fn != 8 && fn != 9) || (fn == 9 && !rd)) return false;
++			poll.registerMask |= 1U << rd;
++			continue;
++		}
++		if(!inst) continue;
++		if(op == 0 && fn == 45 && rd != 0) // DADDU
++		{
++			low[rd] = low[rs] + low[rt];
++			poll.registerMask |= 1U << rd;
++			assigned |= 1U << rd;
++			continue;
++		}
++		if(!rt) return false;
++		if(op == 9) low[rt] = low[rs] + imm; // ADDIU
++		else if(op == 15) low[rt] = inst << 16; // LUI
++		else if(op == 35 || op == 55 || op == 63) // LW, LD, SD
++		{
++			const uint32 address = low[rs] + imm;
++			const uint32 width = (op == 35) ? 4 : 8;
++			if(address > PS2::EE_RAM_SIZE - width || (address & (width - 1)) ||
++			   poll.words + width / 4 > 16) return false;
++			if(m_context.m_pageLookup[address / MIPS_PAGE_SIZE] !=
++			   m_ram + (address & ~(MIPS_PAGE_SIZE - 1))) return false;
++			// Accept only a save of the unmodified return address to a
++			// stack slot that already holds exactly the same 64 bits.
++			if(op == 63 && (rs != 29 || rt != 31 || (assigned & (1U << rt)) ||
++			   std::memcmp(m_ram + address, &state.nGPR[rt], 8))) return false;
++			for(uint32 j = 0; j < width; j += 4)
++			{
++				auto& read = poll.reads[poll.words++];
++				read.address = address + j;
++				std::memcpy(&read.value, m_ram + read.address, 4);
++			}
++			if(op == 63) continue;
++			std::memcpy(&low[rt], m_ram + address, 4);
++		}
++		else return false;
++		assigned |= 1U << rt;
++	}
++	return false;
++}
++
++void CEeExecutor::LearnPoll(Poll& slot)
++{
++	auto& state = m_context.m_State;
++	if(state.nHasException || state.nDelayedJumpAddr != MIPS_INVALID_PC) return;
++	Poll poll{};
++	poll.generation = m_generation;
++	poll.pc = state.nPC;
++	const auto quota = state.cycleQuota;
++	std::memcpy(poll.registers, state.nGPR, sizeof(poll.registers));
++	for(unsigned i = 0; i < 8; ++i)
++	{
++		if(state.nPC >= PS2::EE_RAM_SIZE) return;
++		auto block = m_blockLookup.FindBlockAt(state.nPC);
++		if(block->GetBeginAddress() != state.nPC || !InspectPollBlock(poll, *block)) return;
++		block->WebEntry()(&m_context);
++		if(state.nHasException || poll.generation != m_generation) return;
++		if(state.nPC != poll.pc) continue;
++		if(i == 0 || !poll.words || !MatchesPoll(poll)) return;
++		poll.ticks = quota - state.cycleQuota;
++		if(poll.ticks && poll.ticks <= 96) slot = poll;
++		return;
++	}
++}
 +
 +// WebKit normally enters a distinct WebAssembly instance at every MIPS
 +// branch. Repackage hot translated blocks in a single Wasm instance. The
@@ -268,7 +392,21 @@
 +	auto& state = m_context.m_State;
 +	state.cycleQuota = cycles;
 +	const uint32 sample = ++m_sample * 0x9E3779B1U;
-+	if((sample >> 25) == 0 && m_compiledBytes < 2 * 1024 * 1024) SampleGroup();
++	// Leave the last iteration (including any quota overrun) to Play!.
++	auto& poll = m_polls[(state.nPC * 0x9E3779B1U) >> 26];
++	if(poll.ticks && state.cycleQuota > 96 && MatchesPoll(poll))
++	{
++		state.cycleQuota = 1 + (state.cycleQuota - 1) % poll.ticks;
++		if((sample >> 26) == 1)
++		{
++			webFoldedCycles.fetch_add(cycles - state.cycleQuota, std::memory_order_relaxed);
++		}
++	}
++	else if((sample >> 26) == 2 && state.cycleQuota > 96)
++	{
++		LearnPoll(poll);
++	}
++	else if((sample >> 25) == 0 && m_compiledBytes < 2 * 1024 * 1024) SampleGroup();
 +	if((sample >> 26) == 1) RunBlocks<true>();
 +	else RunBlocks<false>();
 +	state.nHasException &= ~MIPS_EXCEPTION_STATUS_QUOTADONE;
@@ -524,13 +662,28 @@
 +#include <deque>
 @@ -37,0 +39 @@
 +	int Execute(int) override;
-@@ -43,0 +46,25 @@
+@@ -43,0 +46,40 @@
 +	// Direct-mapped group entry points are only hints. Always check the PC.
 +	struct WebEntry
 +	{
 +		uint32 address = MIPS_INVALID_PC;
 +		CBasicBlock::Entry function = nullptr;
 +	};
++	// A fixed point of a short RAM-only polling loop. Only memoize
++	// values, never guest pointers, code, or browser resources.
++	struct Poll
++	{
++		struct Word { uint32 address, value; };
++		uint32 pc = MIPS_INVALID_PC;
++		uint32 generation = 0;
++		uint32 ticks = 0, registerMask = 0, words = 0;
++		uint128 registers[32];
++		Word reads[16];
++	};
++	Poll m_polls[64];
++	bool MatchesPoll(const Poll&) const;
++	bool InspectPollBlock(Poll&, const CBasicBlock&) const;
++	void LearnPoll(Poll&);
 +	WebEntry m_entries[8192];
 +	struct Retained
 +	{
@@ -552,18 +705,21 @@
 +
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 +++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
-@@ -1,0 +2,5 @@
+@@ -1,0 +2,6 @@
 +#include <webgl/webgl1.h>
 +#include <webgl/webgl2.h>
++#include <wasm_simd128.h>
 +#include <emscripten/threading.h>
 +#include <atomic>
 +extern std::atomic<int> gsStatus;
-@@ -102,0 +108,2 @@
+@@ -102,0 +109,2 @@
 +	m_feedbackTexture.Reset();
 +	m_feedbackWidth = m_feedbackHeight = 0;
-@@ -108,0 +116 @@
+@@ -104,0 +113 @@
++	m_primIndices.Reset();
+@@ -108,0 +118 @@
 +	glDeleteSamplers(16, m_samplers);
-@@ -178,52 +186,57 @@
+@@ -178,52 +188,57 @@
 -	//Clear all of our output framebuffer
 -	{
 -		glBindFramebuffer(GL_FRAMEBUFFER, m_presentFramebuffer);
@@ -673,7 +829,9 @@
 +		// starving input and animation frames. Only the GS worker waits.
 +		emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_VI, &Present::Submit, reinterpret_cast<int>(&frame));
 +	}
-@@ -304,0 +318,15 @@
+@@ -300,0 +316 @@
++	m_primIndices = Framework::OpenGl::CBuffer::Create();
+@@ -304,0 +321,15 @@
 +	m_vertexParamsUploaded = false;
 +	m_fragmentParamsUploaded = false;
 +
@@ -689,7 +847,9 @@
 +	}
 +	m_boundColorSampler = 0;
 +	glBindSampler(1, m_samplers[0]); // Palette lookups always use nearest + clamp.
-@@ -1006,0 +1035,19 @@
+@@ -430,0 +462 @@
++	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_primIndices);
+@@ -1006,0 +1039,19 @@
 +	// A scissor/test/mask update does not require reattaching depth, or
 +	// changing the projection. Still upload dirty pages on a new scissor.
 +	if(m_renderState.isValid && m_renderState.isFramebufferStateValid &&
@@ -709,9 +869,9 @@
 +		}
 +	}
 +
-@@ -1041,0 +1089 @@
+@@ -1041,0 +1093 @@
 +	m_renderState.colorAttachment = m_multisampleEnabled ? 0U : static_cast<GLuint>(framebuffer->m_texture);
-@@ -1719,0 +1768,9 @@
+@@ -1719,0 +1772,9 @@
 +void CGSH_OpenGL::BindColorSampler(GLint minFilter, GLint magFilter, GLint wrapS, GLint wrapT)
 +{
 +	const unsigned int index = (minFilter == GL_LINEAR ? 1 : 0) | (magFilter == GL_LINEAR ? 2 : 0) |
@@ -721,10 +881,10 @@
 +	glBindSampler(0, m_boundColorSampler);
 +}
 +
-@@ -1721,0 +1779,2 @@
+@@ -1721,0 +1783,2 @@
 +	// GS register changes can dirty both blocks without changing either
 +	// payload (e.g. switching between two textures with the same dimensions).
-@@ -1724,3 +1783,8 @@
+@@ -1724,3 +1787,8 @@
 -		glBindBuffer(GL_UNIFORM_BUFFER, m_vertexParamsBuffer);
 -		glBufferData(GL_UNIFORM_BUFFER, sizeof(VERTEXPARAMS), &m_vertexParams, GL_STREAM_DRAW);
 -		CHECKGLERROR();
@@ -736,7 +896,7 @@
 +			m_uploadedVertexParams = m_vertexParams;
 +			m_vertexParamsUploaded = true;
 +		}
-@@ -1732,3 +1796,8 @@
+@@ -1732,3 +1800,8 @@
 -		glBindBuffer(GL_UNIFORM_BUFFER, m_fragmentParamsBuffer);
 -		glBufferData(GL_UNIFORM_BUFFER, sizeof(FRAGMENTPARAMS), &m_fragmentParams, GL_STREAM_DRAW);
 -		CHECKGLERROR();
@@ -748,7 +908,7 @@
 +			m_uploadedFragmentParams = m_fragmentParams;
 +			m_fragmentParamsUploaded = true;
 +		}
-@@ -1738,46 +1806,0 @@
+@@ -1738,46 +1810,0 @@
 -	if((m_validGlState & GLSTATE_PROGRAM) == 0)
 -	{
 -		glUseProgram(m_renderState.shaderHandle);
@@ -795,7 +955,7 @@
 -		m_validGlState |= GLSTATE_DEPTHMASK;
 -	}
 -
-@@ -1786 +1809,9 @@
+@@ -1786 +1813,9 @@
 -		glActiveTexture(GL_TEXTURE0);
 +		// Leave unit 0 active for all uploads and framebuffer operations.
 +		if(!(m_validGlState & GLSTATE_PALETTE) || m_boundPalette != m_renderState.texture1Handle)
@@ -806,7 +966,7 @@
 +			glActiveTexture(GL_TEXTURE0);
 +			m_validGlState |= GLSTATE_PALETTE;
 +		}
-@@ -1790,16 +1821,3 @@
+@@ -1790,16 +1825,3 @@
 -			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, m_renderState.texture0MinFilter);
 -			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, m_renderState.texture0MagFilter);
 -			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, m_renderState.texture0WrapS);
@@ -826,7 +986,7 @@
 +			BindColorSampler(m_renderState.texture0MinFilter, m_renderState.texture0MagFilter,
 +			                 m_renderState.texture0WrapS, m_renderState.texture0WrapT);
 +		}
-@@ -1812,0 +1831,23 @@
+@@ -1812,0 +1835,23 @@
 +	}
 +
 +	// The GS can sample the same surface it is writing (e.g. a fade).
@@ -850,9 +1010,9 @@
 +		}
 +		glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
 +		m_validGlState &= ~GLSTATE_TEXTURE;
-@@ -1823 +1863,0 @@
+@@ -1823 +1867,0 @@
 -	glBufferData(GL_ARRAY_BUFFER, sizeof(PRIM_VERTEX) * m_vertexBuffer.size(), m_vertexBuffer.data(), GL_STREAM_DRAW);
-@@ -1846 +1886,82 @@
+@@ -1846 +1890,156 @@
 -	glDrawArrays(primitiveMode, 0, m_vertexBuffer.size());
 +	// On WebKit without worker WebGL, queue the draw and its dynamic state
 +	// together, on the same FIFO as Emscripten's other GL calls. The payload
@@ -864,6 +1024,8 @@
 +		GLenum mode;
 +		uint32 count;
 +		const void* vertices;
++		const uint16* indices;
++		uint32 indexCount;
 +
 +		void Run() const
 +		{
@@ -907,26 +1069,98 @@
 +			}
 +
 +			emscripten_glBufferData(GL_ARRAY_BUFFER, sizeof(PRIM_VERTEX) * count, vertices, GL_STREAM_DRAW);
-+			emscripten_glDrawArrays(mode, 0, count);
++			if(indices)
++			{
++				emscripten_glBufferData(GL_ELEMENT_ARRAY_BUFFER, indexCount * sizeof(uint16), indices, GL_STREAM_DRAW);
++				emscripten_glDrawElements(mode, indexCount, GL_UNSIGNED_SHORT, nullptr);
++			}
++			else
++			{
++				emscripten_glDrawArrays(mode, 0, count);
++			}
 +		}
 +
 +		static void Submit(int address) { reinterpret_cast<const Draw*>(address)->Run(); }
 +	};
 +
-+	const Draw draw{m_renderState, m_validGlState, m_fbScale, primitiveMode,
-+	                static_cast<uint32>(m_vertexBuffer.size()), m_vertexBuffer.data()};
++	// The GS expands triangle strips into independent triangles. Recover
++	// shared edges only on exact 32-byte vertex matches, including color,
++	// depth, texture coordinates, Q and fog. Preserve order and winding.
++	const auto vertices = m_vertexBuffer.data();
++	const auto count = static_cast<uint32>(m_vertexBuffer.size());
++	Draw draw{m_renderState, m_validGlState, m_fbScale, primitiveMode, count, vertices, nullptr, 0};
++	if(primitiveMode == GL_TRIANGLES && count >= 96 && count <= VERTEX_BUFFER_SIZE && count % 3 == 0)
++	{
++		static_assert(sizeof(PRIM_VERTEX) == 32);
++		auto sameEdge = [](const PRIM_VERTEX* a, const PRIM_VERTEX* b) {
++			auto diff = wasm_i32x4_splat(0);
++			for(unsigned offset = 0; offset < 64; offset += 16)
++			{
++				const auto x = wasm_v128_load(reinterpret_cast<const uint8*>(a) + offset);
++				const auto y = wasm_v128_load(reinterpret_cast<const uint8*>(b) + offset);
++				diff = wasm_v128_or(diff, wasm_v128_xor(x, y));
++			}
++			return !wasm_v128_any_true(diff);
++		};
++		// Keep scratch space bounded. Only pay for an extra index upload
++		// when it saves at least a quarter of the total vertex payload.
++		const uint32 limit = (count * 3 / 4) - (count + 15) / 16;
++		if(m_compactVertices.size() < limit) m_compactVertices.resize(limit);
++		if(m_triangleIndices.size() < count) m_triangleIndices.resize(count);
++		auto compact = m_compactVertices.data();
++		auto indices = m_triangleIndices.data();
++		uint32 used = 0;
++		for(uint32 i = 0; i < count; i += 3)
++		{
++			const bool connected = i && sameEdge(vertices + i - 2, vertices + i);
++			if(used + (connected ? 1 : 3) > limit)
++			{
++				used = 0;
++				break;
++			}
++			if(connected)
++			{
++				indices[i] = indices[i - 2];
++				indices[i + 1] = indices[i - 1];
++			}
++			else
++			{
++				indices[i] = used;
++				compact[used++] = vertices[i];
++				indices[i + 1] = used;
++				compact[used++] = vertices[i + 1];
++			}
++			indices[i + 2] = used;
++			compact[used++] = vertices[i + 2];
++		}
++		if(used)
++		{
++			draw.vertices = compact;
++			draw.count = used;
++			draw.indices = indices;
++			draw.indexCount = count;
++		}
++	}
 +	if(gsStatus.load(std::memory_order_relaxed) == 2)
 +	{
 +		draw.Run();
 +	}
 +	else
 +	{
-+		const auto bytes = draw.count * sizeof(PRIM_VERTEX);
++		const auto vertexBytes = draw.count * sizeof(PRIM_VERTEX);
++		const auto indexBytes = draw.indexCount * sizeof(uint16);
++		const auto bytes = vertexBytes + indexBytes;
 +		auto storage = bytes < 256 * 1024 ? malloc(sizeof(Draw) + bytes) : nullptr;
 +		if(storage)
 +		{
 +			auto packet = new(storage) Draw(draw);
-+			packet->vertices = memcpy(packet + 1, draw.vertices, bytes);
++			packet->vertices = memcpy(packet + 1, draw.vertices, vertexBytes);
++			if(draw.indices)
++			{
++				auto indices = reinterpret_cast<uint8*>(packet + 1) + vertexBytes;
++				memcpy(indices, draw.indices, indexBytes);
++				packet->indices = reinterpret_cast<const uint16*>(indices);
++			}
 +			emscripten_dispatch_to_thread(emscripten_main_runtime_thread_id(), EM_FUNC_SIG_VI, &Draw::Submit, storage, reinterpret_cast<int>(storage));
 +		}
 +		else
@@ -936,16 +1170,16 @@
 +	}
 +	m_validGlState |= GLSTATE_PROGRAM | GLSTATE_VIEWPORT | GLSTATE_SCISSOR |
 +	                  GLSTATE_BLEND | GLSTATE_DEPTHTEST | GLSTATE_COLORMASK | GLSTATE_DEPTHMASK;
-@@ -1912,0 +2034,3 @@
+@@ -1912,0 +2112,3 @@
 +	// The copy source replaces the previous primitive texture on unit 0.
 +	m_validGlState &= ~GLSTATE_TEXTURE;
 +	BindColorSampler(GL_NEAREST, GL_NEAREST, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE);
-@@ -2505,4 +2628,0 @@
+@@ -2505,4 +2706,0 @@
 -	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 -	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 -	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 -	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-@@ -2539,4 +2658,0 @@
+@@ -2539,4 +2736,0 @@
 -			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 -			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 -			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -963,9 +1197,11 @@
 +	void CheckIndexedPages(const TEX0&, TextureCache::CTexture&);
 +	std::unique_ptr<uint8[]> m_pageShadows;
 +	uint64 m_shadowCursor = RAMSIZE;
-@@ -467,0 +475 @@
+@@ -436,0 +444 @@
++	Framework::OpenGl::CBuffer m_primIndices;
+@@ -467,0 +476 @@
 +		GLSTATE_PALETTE = 0x1000,
-@@ -473,2 +481,9 @@
+@@ -473,2 +482,9 @@
 -	VERTEXPARAMS m_vertexParams;
 -	FRAGMENTPARAMS m_fragmentParams;
 +	VERTEXPARAMS m_vertexParams{};
@@ -977,6 +1213,56 @@
 +	GLuint m_samplers[16] = {};
 +	GLuint m_boundColorSampler = 0;
 +	GLuint m_boundPalette = 0;
+@@ -477,0 +494,2 @@
++	VertexBuffer m_compactVertices;
++	std::vector<uint16> m_triangleIndices;
+--- a/Source/gs/GSH_OpenGL/GSH_OpenGL_Shader.cpp
++++ b/Source/gs/GSH_OpenGL/GSH_OpenGL_Shader.cpp
+@@ -254,0 +255,9 @@
++		// The sampler is always nearest + clamp on a single row of 16 or
++		// 256 colors. Use integer level-0 fetches; the palette lookup does
++		// not need a normalized coordinate or implicit derivatives. Keep
++		// the original four source samples and interpolation for filtering.
++		const auto paletteSize = caps.texSourceMode == TEXTURE_SOURCE_MODE_IDX4 ? 16 : 256;
++		auto fetch = [paletteSize](const char* index) {
++			return std::string("expandAlpha(texelFetch(g_palette, ivec2(min(int(") +
++			       index + " + 0.5), " + std::to_string(paletteSize - 1) + "), 0), 0))";
++		};
+@@ -258,10 +267 @@
+-			if(caps.texSourceMode == TEXTURE_SOURCE_MODE_IDX4)
+-			{
+-				shaderBuilder << "	float paletteTexelBias = 0.5 / 16.0;" << std::endl;
+-				shaderBuilder << "	textureColor = expandAlpha(texture(g_palette, vec2(colorIndex / 16.0 + paletteTexelBias, 0)));" << std::endl;
+-			}
+-			else if(caps.texSourceMode == TEXTURE_SOURCE_MODE_IDX8)
+-			{
+-				shaderBuilder << "	float paletteTexelBias = 0.5 / 256.0;" << std::endl;
+-				shaderBuilder << "	textureColor = expandAlpha(texture(g_palette, vec2(colorIndex / 256.0 + paletteTexelBias, 0)));" << std::endl;
+-			}
++			shaderBuilder << "	textureColor = " << fetch("colorIndex") << ";" << std::endl;
+@@ -275,18 +275,4 @@
+-
+-			if(caps.texSourceMode == TEXTURE_SOURCE_MODE_IDX4)
+-			{
+-				shaderBuilder << "	float paletteTexelBias = 0.5 / 16.0;" << std::endl;
+-				shaderBuilder << "	vec4 tl = expandAlpha(texture(g_palette, vec2(tlIdx / 16.0 + paletteTexelBias, 0)));" << std::endl;
+-				shaderBuilder << "	vec4 tr = expandAlpha(texture(g_palette, vec2(trIdx / 16.0 + paletteTexelBias, 0)));" << std::endl;
+-				shaderBuilder << "	vec4 bl = expandAlpha(texture(g_palette, vec2(blIdx / 16.0 + paletteTexelBias, 0)));" << std::endl;
+-				shaderBuilder << "	vec4 br = expandAlpha(texture(g_palette, vec2(brIdx / 16.0 + paletteTexelBias, 0)));" << std::endl;
+-			}
+-			else if(caps.texSourceMode == TEXTURE_SOURCE_MODE_IDX8)
+-			{
+-				shaderBuilder << "	float paletteTexelBias = 0.5 / 256.0;" << std::endl;
+-				shaderBuilder << "	vec4 tl = expandAlpha(texture(g_palette, vec2(tlIdx / 256.0 + paletteTexelBias, 0)));" << std::endl;
+-				shaderBuilder << "	vec4 tr = expandAlpha(texture(g_palette, vec2(trIdx / 256.0 + paletteTexelBias, 0)));" << std::endl;
+-				shaderBuilder << "	vec4 bl = expandAlpha(texture(g_palette, vec2(blIdx / 256.0 + paletteTexelBias, 0)));" << std::endl;
+-				shaderBuilder << "	vec4 br = expandAlpha(texture(g_palette, vec2(brIdx / 256.0 + paletteTexelBias, 0)));" << std::endl;
+-			}
+-
++			shaderBuilder << "	vec4 tl = " << fetch("tlIdx") << ";" << std::endl;
++			shaderBuilder << "	vec4 tr = " << fetch("trIdx") << ";" << std::endl;
++			shaderBuilder << "	vec4 bl = " << fetch("blIdx") << ";" << std::endl;
++			shaderBuilder << "	vec4 br = " << fetch("brIdx") << ";" << std::endl;
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL_Texture.cpp
 +++ b/Source/gs/GSH_OpenGL/GSH_OpenGL_Texture.cpp
 @@ -2,0 +3,2 @@
@@ -1178,18 +1464,18 @@
 +++ b/Source/ui_js/Main.cpp
 @@ -13,0 +14,2 @@
 +extern std::atomic<int> webActiveGroups;
-+extern std::atomic<uint32> webWorkMicros, webFrameCount, webOverBudget, webEeCycles, webGroupedCycles;
++extern std::atomic<uint32> webWorkMicros, webFrameCount, webOverBudget, webEeCycles, webGroupedCycles, webFoldedCycles;
 @@ -20 +22 @@
 -	printf("Play! c15873b5 - Web Arcade GS 1\r\n");
-+	printf("Play! c15873b5 - Web Arcade iOS 3\r\n");
++	printf("Play! c15873b5 - Web Arcade iOS 4\r\n");
 @@ -137,0 +140,8 @@
 +int getWebGroups() { return webActiveGroups.load(std::memory_order_relaxed); }
 +// Only polled at the boundaries of the optional three-second FPS window.
 +unsigned int getWebMetric(unsigned int index)
 +{
 +	static const std::atomic<uint32>* counters[] = {
-+	    &webWorkMicros, &webFrameCount, &webOverBudget, &webEeCycles, &webGroupedCycles};
-+	return index < 5 ? counters[index]->load(std::memory_order_relaxed) : 0;
++	    &webWorkMicros, &webFrameCount, &webOverBudget, &webEeCycles, &webGroupedCycles, &webFoldedCycles};
++	return index < 6 ? counters[index]->load(std::memory_order_relaxed) : 0;
 +}
 @@ -152,0 +163,2 @@
 +	function("getWebGroups", &getWebGroups);
