@@ -160,12 +160,16 @@ def exercise(context, url, folder):
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.goto(url)
+    page.wait_for_function('window.files?.iso?.size>1024')
     assert '跨源隔离' in page.evaluate("boot('elf').catch(e=>e.message)")
     page.evaluate("""async () => {
         await navigator.serviceWorker.register('./sw.js');
         await navigator.serviceWorker.ready;
     }""")
     page.reload()
+    # The module's top-level await continues fetching the two fixtures after
+    # the load event. Finish it before the next benchmark navigation.
+    page.wait_for_function('window.files?.iso?.size>1024')
     assert page.evaluate("crossOriginIsolated && typeof SharedArrayBuffer==='function'")
     if seconds := int(os.environ.get('BENCHMARK_SECONDS', '0')):
         benchmark(page, folder, seconds)
