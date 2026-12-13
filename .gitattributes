@@ -3,3 +3,5 @@ dist/play-mobile/Play.js binary linguist-generated
 dist/play-mobile/Play.wasm binary linguist-generated
 dist/play-gs/Play.js binary linguist-generated
 dist/play-gs/Play.wasm binary linguist-generated
+dist/play-ios/Play.js binary linguist-generated
+dist/play-ios/Play.wasm binary linguist-generated

@@ -1,0 +1,1152 @@
+--- a/Source/BasicBlock.cpp
++++ b/Source/BasicBlock.cpp
+@@ -5,0 +6 @@
++#include "Jitter_CodeGen_Wasm.h"
+@@ -98,0 +100,18 @@
++		// Preserve the exact translated code, including compile hints, without
++		// rereading guest RAM when a loop becomes hot. Cap retained code.
++		if(m_category == BLOCK_CATEGORY_PS2_EE && !IsEmpty() && m_begin >= 0x100000)
++		{
++			static size_t retained = 0;
++			auto& body = static_cast<Jitter::CCodeGen_Wasm*>(jitter->GetCodeGen())->lastBody;
++			using Body = CWasmModuleBuilder::FUNCTION;
++			const auto bytes = sizeof(Body) + body.code.capacity() +
++			                   body.calls.capacity() * sizeof(body.calls.front()) + 64;
++			if(bytes <= 4096 && retained + bytes <= 12 * 1024 * 1024)
++			{
++				retained += bytes;
++				webBody = std::shared_ptr<Body>(new Body(std::move(body)), [bytes](Body* ptr) {
++					delete ptr;
++					retained -= bytes;
++				});
++			}
++		}
+@@ -455,0 +475 @@
++	webBody = other->webBody;
+--- a/Source/BasicBlock.h
++++ b/Source/BasicBlock.h
+@@ -4,0 +5 @@
++#include "WasmModuleBuilder.h"
+@@ -75,0 +77,3 @@
++	using Entry = void (*)(void*);
++	Entry WebEntry() const { return reinterpret_cast<Entry>(m_function.GetCode()); }
++	std::shared_ptr<const CWasmModuleBuilder::FUNCTION> webBody;
+--- a/Source/FrameLimiter.cpp
++++ b/Source/FrameLimiter.cpp
+@@ -2,2 +2,2 @@
+-#include <cassert>
+-#include <thread>
++#include <emscripten/emscripten.h>
++#include <emscripten/threading.h>
+@@ -5,19 +5,2 @@
+-CFrameLimiter::CFrameLimiter()
+-{
+-#ifdef _WIN32
+-	timeBeginPeriod(1);
+-	m_timer = CreateWaitableTimer(NULL, TRUE, NULL);
+-#endif
+-	for(uint32 i = 0; i < MAX_FRAMETIMES; i++)
+-	{
+-		m_frameTimes[i] = std::chrono::microseconds(0);
+-	}
+-}
+-
+-CFrameLimiter::~CFrameLimiter()
+-{
+-#ifdef _WIN32
+-	CloseHandle(m_timer);
+-	timeEndPeriod(1);
+-#endif
+-}
++CFrameLimiter::CFrameLimiter() = default;
++CFrameLimiter::~CFrameLimiter() = default;
+@@ -27,3 +10 @@
+-	assert(!m_frameStarted);
+-	m_lastFrameTime = std::chrono::high_resolution_clock::now();
+-	m_frameStarted = true;
++	if(!m_target) m_target = emscripten_get_now();
+@@ -34,3 +15,6 @@
+-	assert(m_frameStarted);
+-
+-	//Add current frame time to array
++	if(!m_period) return;
++	m_target += m_period;
++	const double now = emscripten_get_now();
++	// Carry ordinary scheduling jitter into the next deadline. Do not
++	// accumulate a catch-up burst after pauses, compilation stalls or sleep.
++	if(now - m_target > m_period)
+@@ -38,4 +22,2 @@
+-		auto currentFrameTime = std::chrono::high_resolution_clock::now();
+-		auto frameDuration = std::chrono::duration_cast<std::chrono::microseconds>(currentFrameTime - m_lastFrameTime);
+-		m_frameTimes[m_frameTimeIndex++] = frameDuration;
+-		m_frameTimeIndex %= MAX_FRAMETIMES;
++		m_target = now;
++		return;
+@@ -43,33 +25,4 @@
+-
+-	//Compute average frame time
+-	std::chrono::microseconds averageFrameTime = std::chrono::microseconds(0);
+-	for(uint32 i = 0; i < MAX_FRAMETIMES; i++)
+-	{
+-		averageFrameTime += m_frameTimes[i];
+-	}
+-	averageFrameTime /= MAX_FRAMETIMES;
+-
+-	if(averageFrameTime < m_minFrameDuration)
+-	{
+-		auto delay = m_minFrameDuration - averageFrameTime;
+-#ifdef _WIN32
+-		{
+-			LARGE_INTEGER ft = {};
+-			ft.QuadPart = -static_cast<int64>(delay.count() * 10);
+-			SetWaitableTimer(m_timer, &ft, 0, NULL, NULL, 0);
+-			WaitForSingleObject(m_timer, INFINITE);
+-		}
+-#elif defined(__APPLE__) || defined(__EMSCRIPTEN__)
+-		//Sleeping for the whole delay on some platforms doesn't provide a good enough resolution
+-		auto currentTime = std::chrono::high_resolution_clock::now();
+-		auto targetTime = currentTime + delay;
+-		while(currentTime < targetTime)
+-		{
+-			std::this_thread::sleep_for(std::chrono::microseconds(250));
+-			currentTime = std::chrono::high_resolution_clock::now();
+-		}
+-#else
+-		std::this_thread::sleep_for(delay);
+-#endif
+-	}
+-	m_frameStarted = false;
++	// Worker only. A single timed wait releases the core to WebKit instead
++	// of waking every 250 us. No blocking or spinning on the UI thread.
++	alignas(4) int sleeper = 0;
++	if(m_target > now) emscripten_futex_wait(&sleeper, 0, m_target - now);
+@@ -80,8 +33,3 @@
+-	if(fps == 0)
+-	{
+-		m_minFrameDuration = std::chrono::microseconds(0);
+-	}
+-	else
+-	{
+-		m_minFrameDuration = std::chrono::microseconds(1000000 / fps);
+-	}
++	double period = fps ? 1000.0 / fps : 0;
++	if(period != m_period) m_target = 0;
++	m_period = period;
+--- a/Source/FrameLimiter.h
++++ b/Source/FrameLimiter.h
+@@ -22,17 +22,3 @@
+-	typedef std::chrono::high_resolution_clock::time_point TimePoint;
+-
+-	enum
+-	{
+-		MAX_FRAMETIMES = 4,
+-	};
+-
+-	std::chrono::microseconds m_frameTimes[MAX_FRAMETIMES];
+-	uint32 m_frameTimeIndex = 0;
+-
+-	std::chrono::microseconds m_minFrameDuration = std::chrono::microseconds(0);
+-	bool m_frameStarted = false;
+-	TimePoint m_lastFrameTime;
+-
+-#ifdef _WIN32
+-	HANDLE m_timer = 0;
+-#endif
++	// Monotonic WebKit worker deadline in milliseconds.
++	double m_period = 0;
++	double m_target = 0;
+--- a/Source/GenericMipsExecutor.h
++++ b/Source/GenericMipsExecutor.h
+@@ -161,0 +162,4 @@
++#ifdef __EMSCRIPTEN__
++		//WebAssembly dispatches via the block lookup. LinkBlock/UnlinkBlock are no-ops.
++		return;
++#endif
+--- a/Source/ee/EeExecutor.cpp
++++ b/Source/ee/EeExecutor.cpp
+@@ -1,0 +2,4 @@
++#include "Jitter_CodeGen_Wasm.h"
++#include <atomic>
++#include <algorithm>
++#include "offsetof_def.h"
+@@ -38,0 +43 @@
++std::atomic<int> webActiveGroups{0};
+@@ -131,0 +137,2 @@
++	ResetGroups();
++	m_compiledBytes = 0;
+@@ -142,0 +150,3 @@
++	if(!m_groups.empty()) ResetGroups();
++	else m_generation++;
++	if(start == 0 && end >= PS2::EE_RAM_SIZE) m_compiledBytes = 0;
+@@ -380,0 +391,178 @@
++
++// WebKit normally enters a distinct WebAssembly instance at every MIPS
++// branch. Repackage hot translated blocks in a single Wasm instance. The
++// dispatcher checks the actual PC, exceptions (including the cycle limit)
++// and the code generation after *each* original block. No branch prediction
++// or instruction skipping is involved.
++int CEeExecutor::Execute(int cycles)
++{
++	auto& state = m_context.m_State;
++	state.cycleQuota = cycles;
++	if((++m_sample & 255) == 0 && m_compiledBytes < 2 * 1024 * 1024) SampleGroup();
++	while(!state.nHasException)
++	{
++		const uint32 pc = state.nPC & m_addressMask;
++		const auto& entry = m_entries[EntryIndex(pc)];
++		auto func = (entry.function && entry.address == pc) ? entry.function : m_blockLookup.FindBlockAt(pc)->WebEntry();
++		func(&m_context);
++	}
++	state.nHasException &= ~MIPS_EXCEPTION_STATUS_QUOTADONE;
++	return state.cycleQuota;
++}
++
++void CEeExecutor::ResetGroups()
++{
++	m_generation++;
++	for(auto& entry : m_entries) entry = {};
++	m_groups.clear();
++	webActiveGroups.store(0, std::memory_order_relaxed);
++}
++
++void CEeExecutor::SampleGroup()
++{
++	// Record only already translated user code. A miss, reset or self-
++	// modifying code returns control to the regular block lookup.
++	const auto generation = m_generation;
++	CBasicBlock* seen[96];
++	unsigned count = 0;
++	while(count < 96 && !m_context.m_State.nHasException)
++	{
++		const uint32 address = m_context.m_State.nPC & m_addressMask;
++		if(m_entries[EntryIndex(address)].function && m_entries[EntryIndex(address)].address == address) break;
++		auto block = m_blockLookup.FindBlockAt(address);
++		if(!block->webBody) break;
++		seen[count++] = block;
++		block->Execute();
++		if(generation != m_generation) return;
++	}
++	if(count < 18) return;
++	std::vector<CBasicBlock*> blocks;
++	size_t size = 0;
++	for(unsigned i = 0; i < count; i++)
++	{
++		auto block = seen[i];
++		if(std::find(blocks.begin(), blocks.end(), block) != blocks.end()) continue;
++		blocks.push_back(block);
++		size += block->webBody->code.size();
++		if(blocks.size() > 24 || size > 24576) return;
++	}
++	if(blocks.size() >= 2 && blocks.size() * 3 <= count) BuildGroup(blocks);
++}
++
++void CEeExecutor::BuildGroup(const std::vector<CBasicBlock*>& blocks)
++{
++	using Builder = CWasmModuleBuilder;
++	const uint8 count = static_cast<uint8>(blocks.size());
++	// Find a collision-free table for this group. Nonmember PCs still
++	// have to pass the full equality check in the selected arm.
++	uint8 slots[64];
++	uint32 hash = 0;
++	for(unsigned trial = 0; trial < 64; trial++)
++	{
++		hash = 0x9e3779b1U + trial * 0x27220a96U;
++		std::fill_n(slots, 64, count + 1);
++		bool collision = false;
++		for(uint8 i = 0; i < count; i++)
++		{
++			auto& slot = slots[(blocks[i]->GetBeginAddress() * hash) >> 26];
++			if(slot != count + 1) { collision = true; break; }
++			slot = i;
++		}
++		if(!collision) break;
++		if(trial == 63) return;
++	}
++
++	Builder module;
++	module.AddFunctionType({{0x7F}, {}}); // (i32 context) -> void
++	std::map<uintptr_t, uint32> helpers;
++	std::vector<Builder::FUNCTION> functions;
++	for(auto* block : blocks)
++	{
++		auto& body = functions.emplace_back(*block->webBody);
++		for(const auto& [offset, ptr] : body.calls)
++		{
++			if(!helpers.count(ptr))
++			{
++				auto info = Jitter::CWasmFunctionRegistry::FindFunction(ptr);
++				if(!info || helpers.size() >= 64) return;
++				auto type = [](char c) -> uint32 { return c == 'j' ? 0x7E : 0x7F; };
++				Builder::FUNCTION_TYPE signature;
++				if(info->signature.front() != 'v') signature.results.push_back(type(info->signature.front()));
++				for(size_t i = 1; i < info->signature.size(); i++) signature.params.push_back(type(info->signature[i]));
++				module.AddFunctionType(std::move(signature));
++				helpers.emplace(ptr, module.AddFunctionImport(info->id, helpers.size() + 1));
++			}
++			// Play! has fewer than 128 helpers. Both indices are one byte.
++			if(offset >= body.code.size() || (body.code[offset] & 0x80)) return;
++			body.code[offset] = helpers.at(ptr);
++		}
++	}
++
++	Builder::FUNCTION dispatch;
++	dispatch.localI32Count = 1;
++	Framework::CMemStream code;
++	auto op = [&](uint8 byte) { code.Write8(byte); };
++	auto literal = [&](uint32 value) {
++		op(0x41);
++		Builder::WriteSLeb128(code, static_cast<int32>(value));
++	};
++	auto load = [&](uint32 offset) {
++		op(0x20); op(0); // local.get context
++		op(0x28); op(2);
++		Builder::WriteULeb128(code, offset);
++	};
++
++	op(0x03); op(0x40); // loop
++	load(offsetof(CMIPS, m_State.nHasException));
++	literal(reinterpret_cast<uintptr_t>(&m_generation));
++	op(0x28); op(2); op(0);
++	literal(m_generation);
++	op(0x47); op(0x72); // exception | (generation != expected)
++	op(0x0D); op(1);   // br_if return
++	for(unsigned i = 0; i < count; i++) { op(0x02); op(0x40); }
++	load(offsetof(CMIPS, m_State.nPC));
++	literal(m_addressMask);
++	op(0x71); op(0x22); op(1); // and, local.tee pc
++	literal(hash); op(0x6C);
++	literal(26); op(0x76);     // unsigned shift
++	op(0x0E); op(64);
++	for(auto slot : slots) op(slot);
++	op(count + 1);
++	for(uint8 i = 0; i < count; i++)
++	{
++		op(0x0B);
++		op(0x20); op(1);
++		literal(blocks[i]->GetBeginAddress());
++		op(0x47); op(0x0D); op(count - i); // unknown pc -> return
++		op(0x20); op(0);
++		op(0x10); op(helpers.size() + 1 + i); // local call
++		op(0x0C); op(count - i - 1); // back to loop
++	}
++	op(0x0B); op(0x0B);
++	dispatch.code.assign(code.GetBuffer(), code.GetBuffer() + code.GetSize());
++	module.AddFunction(std::move(dispatch));
++	for(auto& body : functions) module.AddFunction(std::move(body));
++	Framework::CMemStream bytes;
++	module.WriteModule(bytes);
++	if(bytes.GetSize() > 2 * 1024 * 1024 - m_compiledBytes)
++	{
++		m_compiledBytes = 2 * 1024 * 1024;
++		return;
++	}
++	m_compiledBytes += bytes.GetSize();
++	auto& group = m_groups.emplace_back(bytes.GetBuffer(), bytes.GetSize(), true);
++	if(group.IsEmpty())
++	{
++		// WebKit may decline further modules under memory pressure.
++		m_groups.pop_back();
++		m_compiledBytes = 2 * 1024 * 1024;
++		webActiveGroups.store(-1, std::memory_order_relaxed);
++		return;
++	}
++	webActiveGroups.store(m_groups.size(), std::memory_order_relaxed);
++	for(auto* block : blocks)
++	{
++		const auto pc = block->GetBeginAddress();
++		m_entries[EntryIndex(pc)] = {pc, reinterpret_cast<CBasicBlock::Entry>(group.GetCode())};
++	}
++}
+--- a/Source/ee/EeExecutor.h
++++ b/Source/ee/EeExecutor.h
+@@ -37,0 +38 @@
++	int Execute(int) override;
+@@ -43,0 +45,16 @@
++	// Direct-mapped group entry points are only hints. Always check the PC.
++	struct WebEntry
++	{
++		uint32 address = MIPS_INVALID_PC;
++		CBasicBlock::Entry function = nullptr;
++	};
++	WebEntry m_entries[4096];
++	uint32 m_generation = 0;
++	uint32 m_sample = 0;
++	size_t m_compiledBytes = 0;
++	std::vector<CMemoryFunction> m_groups;
++	void SampleGroup();
++	void ResetGroups();
++	void BuildGroup(const std::vector<CBasicBlock*>&);
++	static uint32 EntryIndex(uint32 pc) { return ((pc >> 2) ^ (pc >> 14)) & 4095; }
++
+--- a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
++++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
+@@ -1,0 +2,4 @@
++#include <webgl/webgl1.h>
++#include <emscripten/threading.h>
++#include <atomic>
++extern std::atomic<int> gsStatus;
+@@ -108,0 +113 @@
++	glDeleteSamplers(16, m_samplers);
+@@ -206,4 +211 @@
+-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++		BindColorSampler(GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE);
+@@ -304,0 +307,15 @@
++	m_vertexParamsUploaded = false;
++	m_fragmentParamsUploaded = false;
++
++	// WebGL 2. The GS uses nearest or linear sampling and repeat or clamp
++	// on each axis. Create all combinations in a single allocation at boot.
++	glGenSamplers(16, m_samplers);
++	for(unsigned int i = 0; i < 16; i++)
++	{
++		glSamplerParameteri(m_samplers[i], GL_TEXTURE_MIN_FILTER, (i & 1) ? GL_LINEAR : GL_NEAREST);
++		glSamplerParameteri(m_samplers[i], GL_TEXTURE_MAG_FILTER, (i & 2) ? GL_LINEAR : GL_NEAREST);
++		glSamplerParameteri(m_samplers[i], GL_TEXTURE_WRAP_S, (i & 4) ? GL_REPEAT : GL_CLAMP_TO_EDGE);
++		glSamplerParameteri(m_samplers[i], GL_TEXTURE_WRAP_T, (i & 8) ? GL_REPEAT : GL_CLAMP_TO_EDGE);
++	}
++	m_boundColorSampler = 0;
++	glBindSampler(1, m_samplers[0]); // Palette lookups always use nearest + clamp.
+@@ -1006,0 +1024,19 @@
++	// A scissor/test/mask update does not require reattaching depth, or
++	// changing the projection. Still upload dirty pages on a new scissor.
++	if(m_renderState.isValid && m_renderState.isFramebufferStateValid &&
++	   frameReg == m_renderState.frameReg && zbufReg == m_renderState.zbufReg &&
++	   (m_validGlState & GLSTATE_FRAMEBUFFER))
++	{
++		auto current = FindFramebuffer(frame);
++		if(current && current->m_framebuffer == m_renderState.framebufferHandle && !current->m_cachedArea.HasDirtyPages())
++		{
++			m_renderState.scissorX = scissor.scax0;
++			m_renderState.scissorY = scissor.scay0;
++			m_renderState.scissorWidth = scissor.scax1 - scissor.scax0 + 1;
++			m_renderState.scissorHeight = scissor.scay1 - scissor.scay0 + 1;
++			m_validGlState &= ~GLSTATE_SCISSOR;
++			current->m_resolveNeeded = true;
++			return;
++		}
++	}
++
+@@ -1719,0 +1756,9 @@
++void CGSH_OpenGL::BindColorSampler(GLint minFilter, GLint magFilter, GLint wrapS, GLint wrapT)
++{
++	const unsigned int index = (minFilter == GL_LINEAR ? 1 : 0) | (magFilter == GL_LINEAR ? 2 : 0) |
++	                           (wrapS == GL_REPEAT ? 4 : 0) | (wrapT == GL_REPEAT ? 8 : 0);
++	if(m_boundColorSampler == m_samplers[index]) return;
++	m_boundColorSampler = m_samplers[index];
++	glBindSampler(0, m_boundColorSampler);
++}
++
+@@ -1721,0 +1767,2 @@
++	// GS register changes can dirty both blocks without changing either
++	// payload (e.g. switching between two textures with the same dimensions).
+@@ -1724,3 +1771,8 @@
+-		glBindBuffer(GL_UNIFORM_BUFFER, m_vertexParamsBuffer);
+-		glBufferData(GL_UNIFORM_BUFFER, sizeof(VERTEXPARAMS), &m_vertexParams, GL_STREAM_DRAW);
+-		CHECKGLERROR();
++		if(!m_vertexParamsUploaded || memcmp(&m_vertexParams, &m_uploadedVertexParams, sizeof(VERTEXPARAMS)) != 0)
++		{
++			glBindBuffer(GL_UNIFORM_BUFFER, m_vertexParamsBuffer);
++			glBufferData(GL_UNIFORM_BUFFER, sizeof(VERTEXPARAMS), &m_vertexParams, GL_STREAM_DRAW);
++			CHECKGLERROR();
++			m_uploadedVertexParams = m_vertexParams;
++			m_vertexParamsUploaded = true;
++		}
+@@ -1732,3 +1784,8 @@
+-		glBindBuffer(GL_UNIFORM_BUFFER, m_fragmentParamsBuffer);
+-		glBufferData(GL_UNIFORM_BUFFER, sizeof(FRAGMENTPARAMS), &m_fragmentParams, GL_STREAM_DRAW);
+-		CHECKGLERROR();
++		if(!m_fragmentParamsUploaded || memcmp(&m_fragmentParams, &m_uploadedFragmentParams, sizeof(FRAGMENTPARAMS)) != 0)
++		{
++			glBindBuffer(GL_UNIFORM_BUFFER, m_fragmentParamsBuffer);
++			glBufferData(GL_UNIFORM_BUFFER, sizeof(FRAGMENTPARAMS), &m_fragmentParams, GL_STREAM_DRAW);
++			CHECKGLERROR();
++			m_uploadedFragmentParams = m_fragmentParams;
++			m_fragmentParamsUploaded = true;
++		}
+@@ -1738,46 +1794,0 @@
+-	if((m_validGlState & GLSTATE_PROGRAM) == 0)
+-	{
+-		glUseProgram(m_renderState.shaderHandle);
+-		m_validGlState |= GLSTATE_PROGRAM;
+-	}
+-
+-	if((m_validGlState & GLSTATE_VIEWPORT) == 0)
+-	{
+-		glViewport(0, 0, m_renderState.viewportWidth * m_fbScale, m_renderState.viewportHeight * m_fbScale);
+-		m_validGlState |= GLSTATE_VIEWPORT;
+-	}
+-
+-	if((m_validGlState & GLSTATE_SCISSOR) == 0)
+-	{
+-		glEnable(GL_SCISSOR_TEST);
+-		glScissor(m_renderState.scissorX * m_fbScale, m_renderState.scissorY * m_fbScale,
+-		          m_renderState.scissorWidth * m_fbScale, m_renderState.scissorHeight * m_fbScale);
+-		m_validGlState |= GLSTATE_SCISSOR;
+-	}
+-
+-	if((m_validGlState & GLSTATE_BLEND) == 0)
+-	{
+-		m_renderState.blendEnabled ? glEnable(GL_BLEND) : glDisable(GL_BLEND);
+-		m_validGlState |= GLSTATE_BLEND;
+-	}
+-
+-	if((m_validGlState & GLSTATE_DEPTHTEST) == 0)
+-	{
+-		m_renderState.depthTest ? glEnable(GL_DEPTH_TEST) : glDisable(GL_DEPTH_TEST);
+-		m_validGlState |= GLSTATE_DEPTHTEST;
+-	}
+-
+-	if((m_validGlState & GLSTATE_COLORMASK) == 0)
+-	{
+-		glColorMask(
+-		    m_renderState.colorMaskR, m_renderState.colorMaskG,
+-		    m_renderState.colorMaskB, m_renderState.colorMaskA);
+-		m_validGlState |= GLSTATE_COLORMASK;
+-	}
+-
+-	if((m_validGlState & GLSTATE_DEPTHMASK) == 0)
+-	{
+-		glDepthMask(m_renderState.depthMask ? GL_TRUE : GL_FALSE);
+-		m_validGlState |= GLSTATE_DEPTHMASK;
+-	}
+-
+@@ -1786 +1797,9 @@
+-		glActiveTexture(GL_TEXTURE0);
++		// Leave unit 0 active for all uploads and framebuffer operations.
++		if(!(m_validGlState & GLSTATE_PALETTE) || m_boundPalette != m_renderState.texture1Handle)
++		{
++			glActiveTexture(GL_TEXTURE1);
++			m_boundPalette = m_renderState.texture1Handle;
++			glBindTexture(GL_TEXTURE_2D, m_boundPalette);
++			glActiveTexture(GL_TEXTURE0);
++			m_validGlState |= GLSTATE_PALETTE;
++		}
+@@ -1790,16 +1809,3 @@
+-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, m_renderState.texture0MinFilter);
+-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, m_renderState.texture0MagFilter);
+-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, m_renderState.texture0WrapS);
+-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, m_renderState.texture0WrapT);
+-		}
+-
+-		glActiveTexture(GL_TEXTURE1);
+-		glBindTexture(GL_TEXTURE_2D, m_renderState.texture1Handle);
+-		if(m_renderState.texture1Handle)
+-		{
+-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+-		}
+-
++			BindColorSampler(m_renderState.texture0MinFilter, m_renderState.texture0MagFilter,
++			                 m_renderState.texture0WrapS, m_renderState.texture0WrapT);
++		}
+@@ -1823 +1828,0 @@
+-	glBufferData(GL_ARRAY_BUFFER, sizeof(PRIM_VERTEX) * m_vertexBuffer.size(), m_vertexBuffer.data(), GL_STREAM_DRAW);
+@@ -1846 +1851,82 @@
+-	glDrawArrays(primitiveMode, 0, m_vertexBuffer.size());
++	// On WebKit without worker WebGL, queue the draw and its dynamic state
++	// together, on the same FIFO as Emscripten's other GL calls. The payload
++	// belongs to the queue, never to a subsequently mutated GS vertex buffer.
++	struct Draw
++	{
++		RENDERSTATE state;
++		uint32 valid, scale;
++		GLenum mode;
++		uint32 count;
++		const void* vertices;
++
++		void Run() const
++		{
++			if((valid & GLSTATE_PROGRAM) == 0)
++			{
++				emscripten_glUseProgram(state.shaderHandle);
++			}
++
++			if((valid & GLSTATE_VIEWPORT) == 0)
++			{
++				emscripten_glViewport(0, 0, state.viewportWidth * scale, state.viewportHeight * scale);
++			}
++
++			if((valid & GLSTATE_SCISSOR) == 0)
++			{
++				emscripten_glEnable(GL_SCISSOR_TEST);
++				emscripten_glScissor(state.scissorX * scale, state.scissorY * scale,
++				          state.scissorWidth * scale, state.scissorHeight * scale);
++			}
++
++			if((valid & GLSTATE_BLEND) == 0)
++			{
++				state.blendEnabled ? emscripten_glEnable(GL_BLEND) : emscripten_glDisable(GL_BLEND);
++			}
++
++			if((valid & GLSTATE_DEPTHTEST) == 0)
++			{
++				state.depthTest ? emscripten_glEnable(GL_DEPTH_TEST) : emscripten_glDisable(GL_DEPTH_TEST);
++			}
++
++			if((valid & GLSTATE_COLORMASK) == 0)
++			{
++				emscripten_glColorMask(
++				    state.colorMaskR, state.colorMaskG,
++				    state.colorMaskB, state.colorMaskA);
++			}
++
++			if((valid & GLSTATE_DEPTHMASK) == 0)
++			{
++				emscripten_glDepthMask(state.depthMask ? GL_TRUE : GL_FALSE);
++			}
++
++			emscripten_glBufferData(GL_ARRAY_BUFFER, sizeof(PRIM_VERTEX) * count, vertices, GL_STREAM_DRAW);
++			emscripten_glDrawArrays(mode, 0, count);
++		}
++
++		static void Submit(int address) { reinterpret_cast<const Draw*>(address)->Run(); }
++	};
++
++	const Draw draw{m_renderState, m_validGlState, m_fbScale, primitiveMode,
++	                static_cast<uint32>(m_vertexBuffer.size()), m_vertexBuffer.data()};
++	if(gsStatus.load(std::memory_order_relaxed) == 2)
++	{
++		draw.Run();
++	}
++	else
++	{
++		const auto bytes = draw.count * sizeof(PRIM_VERTEX);
++		auto storage = bytes < 256 * 1024 ? malloc(sizeof(Draw) + bytes) : nullptr;
++		if(storage)
++		{
++			auto packet = new(storage) Draw(draw);
++			packet->vertices = memcpy(packet + 1, draw.vertices, bytes);
++			emscripten_dispatch_to_thread(emscripten_main_runtime_thread_id(), EM_FUNC_SIG_VI, &Draw::Submit, storage, reinterpret_cast<int>(storage));
++		}
++		else
++		{
++			emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_VI, &Draw::Submit, reinterpret_cast<int>(&draw));
++		}
++	}
++	m_validGlState |= GLSTATE_PROGRAM | GLSTATE_VIEWPORT | GLSTATE_SCISSOR |
++	                  GLSTATE_BLEND | GLSTATE_DEPTHTEST | GLSTATE_COLORMASK | GLSTATE_DEPTHMASK;
+@@ -1912,0 +1999,3 @@
++	// The copy source replaces the previous primitive texture on unit 0.
++	m_validGlState &= ~GLSTATE_TEXTURE;
++	BindColorSampler(GL_NEAREST, GL_NEAREST, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE);
+@@ -2505,4 +2593,0 @@
+-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+@@ -2539,4 +2623,0 @@
+-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+--- a/Source/gs/GSH_OpenGL/GSH_OpenGL.h
++++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.h
+@@ -349,0 +350 @@
++	void BindColorSampler(GLint, GLint, GLint, GLint);
+@@ -467,0 +469 @@
++		GLSTATE_PALETTE = 0x1000,
+@@ -473,2 +475,9 @@
+-	VERTEXPARAMS m_vertexParams;
+-	FRAGMENTPARAMS m_fragmentParams;
++	VERTEXPARAMS m_vertexParams{};
++	FRAGMENTPARAMS m_fragmentParams{};
++	VERTEXPARAMS m_uploadedVertexParams{};
++	FRAGMENTPARAMS m_uploadedFragmentParams{};
++	bool m_vertexParamsUploaded = false;
++	bool m_fragmentParamsUploaded = false;
++	GLuint m_samplers[16] = {};
++	GLuint m_boundColorSampler = 0;
++	GLuint m_boundPalette = 0;
+--- a/Source/gs/GSH_OpenGL/GSH_OpenGL_Texture.cpp
++++ b/Source/gs/GSH_OpenGL/GSH_OpenGL_Texture.cpp
+@@ -219,0 +220,3 @@
++	auto& cachedArea = texture->m_cachedArea;
++	if(!cachedArea.HasDirtyPages()) return texInfo;
++
+@@ -221 +223,0 @@
+-	auto& cachedArea = texture->m_cachedArea;
+@@ -223 +224,0 @@
+-	auto areaRect = cachedArea.GetAreaPageRect();
+@@ -725 +726 @@
+-		auto palette = *paletteIterator;
++		const auto& palette = *paletteIterator;
+@@ -730,2 +731 @@
+-		m_paletteCache.erase(paletteIterator);
+-		m_paletteCache.push_front(palette);
++		m_paletteCache.splice(m_paletteCache.begin(), m_paletteCache, paletteIterator);
+@@ -743 +743 @@
+-		auto palette = *paletteIterator;
++		const auto& palette = *paletteIterator;
+@@ -754,2 +754 @@
+-		m_paletteCache.erase(paletteIterator);
+-		m_paletteCache.push_front(palette);
++		m_paletteCache.splice(m_paletteCache.begin(), m_paletteCache, paletteIterator);
+@@ -764 +763,3 @@
+-	auto texture = *m_paletteCache.rbegin();
++	// Evicting a palette can unbind its texture on unit 1.
++	m_validGlState &= ~GLSTATE_PALETTE;
++	auto& texture = *m_paletteCache.rbegin();
+@@ -776,2 +777 @@
+-	m_paletteCache.pop_back();
+-	m_paletteCache.push_front(texture);
++	m_paletteCache.splice(m_paletteCache.begin(), m_paletteCache, --m_paletteCache.end());
+@@ -787,0 +788 @@
++	m_validGlState &= ~GLSTATE_PALETTE;
+--- a/Source/gs/GsTextureCache.h
++++ b/Source/gs/GsTextureCache.h
+@@ -51 +51 @@
+-			auto texture = *textureIterator;
++			const auto& texture = *textureIterator;
+@@ -54,2 +54 @@
+-			m_textureCache.erase(textureIterator);
+-			m_textureCache.push_front(texture);
++			m_textureCache.splice(m_textureCache.begin(), m_textureCache, textureIterator);
+@@ -64 +63 @@
+-		auto texture = *m_textureCache.rbegin();
++		auto& texture = *m_textureCache.rbegin();
+@@ -82,2 +81 @@
+-		m_textureCache.pop_back();
+-		m_textureCache.push_front(texture);
++		m_textureCache.splice(m_textureCache.begin(), m_textureCache, --m_textureCache.end());
+--- a/Source/iop/Iop_SpuBase.cpp
++++ b/Source/iop/Iop_SpuBase.cpp
+@@ -726,0 +727,24 @@
++	// Always process the first sample to synchronize registers. A silent,
++	// stopped voice with fixed pitch zero and no volume sweeps then has
++	// no state changes until the next Render (and no possible ADPCM IRQ).
++	constexpr uint32 allVoices = (1U << MAX_CHANNEL) - 1;
++	uint32 advancing = 0;
++	uint32 sweeping = 0;
++	for(unsigned int i = 0; i < MAX_CHANNEL && ticks; i++)
++	{
++		auto& channel = m_channel[i];
++		if(channel.volumeLeft.mode.mode || channel.volumeRight.mode.mode)
++		{
++			sweeping |= 1U << i;
++		}
++		else
++		{
++			channel.volumeLeftAbs = ComputeChannelVolume(channel.volumeLeft, channel.volumeLeftAbs);
++			channel.volumeRightAbs = ComputeChannelVolume(channel.volumeRight, channel.volumeRightAbs);
++		}
++		if(channel.status != STOPPED || channel.adsrVolume || (sweeping & (1U << i)) || !m_reader[i].IsStationary())
++		{
++			advancing |= 1U << i;
++		}
++	}
++
+@@ -730,3 +754,4 @@
+-		//Update channels
+-		for(unsigned int i = 0; i < 24; i++)
+-		{
++		// Keep the original channel order for saturating mix operations.
++		for(uint32 voices = j ? advancing : allVoices; voices; voices &= voices - 1)
++		{
++			const unsigned int i = __builtin_ctz(voices);
+@@ -760,5 +785,7 @@
+-			channel.current = reader.GetCurrent();
+-
+-			UpdateAdsr(channel);
+-			channel.volumeLeftAbs = ComputeChannelVolume(channel.volumeLeft, channel.volumeLeftAbs);
+-			channel.volumeRightAbs = ComputeChannelVolume(channel.volumeRight, channel.volumeRightAbs);
++
++			if(channel.status != STOPPED) UpdateAdsr(channel);
++			if(sweeping & (1U << i))
++			{
++				channel.volumeLeftAbs = ComputeChannelVolume(channel.volumeLeft, channel.volumeLeftAbs);
++				channel.volumeRightAbs = ComputeChannelVolume(channel.volumeRight, channel.volumeRightAbs);
++			}
+@@ -842,0 +870,6 @@
++	}
++
++	// The emulated IOP can read voice positions only between Render calls.
++	for(unsigned int i = 0; i < MAX_CHANNEL && ticks; i++)
++	{
++		m_channel[i].current = m_reader[i].GetCurrent();
+@@ -1345,0 +1379,6 @@
++bool CSpuBase::CSampleReader::IsStationary() const
++{
++	// A pitch change can leave a pending ADPCM block transition.
++	return m_sampleStep == 0 && m_srcSampleIdx < BUFFER_SAMPLES * PITCH_BASE;
++}
++
+--- a/Source/iop/Iop_SpuBase.h
++++ b/Source/iop/Iop_SpuBase.h
+@@ -318,0 +319 @@
++			bool IsStationary() const;
+--- a/Source/ui_js/Main.cpp
++++ b/Source/ui_js/Main.cpp
+@@ -13,0 +14 @@
++extern std::atomic<int> webActiveGroups;
+@@ -20 +21 @@
+-	printf("Play! c15873b5 - Web Arcade GS 1\r\n");
++	printf("Play! c15873b5 - Web Arcade iOS 1\r\n");
+@@ -137,0 +139 @@
++int getWebGroups() { return webActiveGroups.load(std::memory_order_relaxed); }
+@@ -152,0 +155 @@
++	function("getWebGroups", &getWebGroups);
+--- a/deps/CodeGen/include/Jitter_CodeGen_Wasm.h
++++ b/deps/CodeGen/include/Jitter_CodeGen_Wasm.h
+@@ -7 +7 @@
+-class CWasmModuleBuilder;
++#include "WasmModuleBuilder.h"
+@@ -30,0 +31 @@
++		CWasmModuleBuilder::FUNCTION lastBody;
+@@ -237,0 +239 @@
++		std::map<uintptr_t, uint32> m_functionImports;
+--- a/deps/CodeGen/include/MemoryFunction.h
++++ b/deps/CodeGen/include/MemoryFunction.h
+@@ -5,0 +6 @@
++#include <memory>
+@@ -13 +14 @@
+-	CMemoryFunction(const void*, size_t);
++	CMemoryFunction(const void*, size_t, bool optional = false);
+@@ -41 +42 @@
+-	emscripten::val m_wasmModule;
++	std::shared_ptr<void> m_wasmEntry;
+--- a/deps/CodeGen/include/WasmDefs.h
++++ b/deps/CodeGen/include/WasmDefs.h
+@@ -57,0 +58 @@
++		INST_CALL = 0x10,
+--- a/deps/CodeGen/include/WasmModuleBuilder.h
++++ b/deps/CodeGen/include/WasmModuleBuilder.h
+@@ -4,0 +5,2 @@
++#include <string>
++#include <utility>
+@@ -19,0 +22,2 @@
++		// Byte offsets of local helper indices and the corresponding helper.
++		std::vector<std::pair<uint32, uintptr_t>> calls;
+@@ -31,0 +36 @@
++	uint32 AddFunctionImport(uint32, uint32);
+@@ -32,0 +38 @@
++	FUNCTION TakeBody() { return std::move(m_functions.front()); }
+@@ -36,0 +43,2 @@
++	static uint32 BodySize(const FUNCTION&);
++	static void WriteBody(Framework::CStream&, const FUNCTION&);
+@@ -38,0 +47,6 @@
++	struct FUNCTION_IMPORT
++	{
++		std::string name;
++		uint32 signature;
++	};
++	std::vector<FUNCTION_IMPORT> m_functionImports;
+--- a/deps/CodeGen/src/Jitter_CodeGen_Wasm.cpp
++++ b/deps/CodeGen/src/Jitter_CodeGen_Wasm.cpp
+@@ -174,11 +174,2 @@
+-	if(Module.codeGenImportTable === undefined) {
+-		out("Creating import table...");
+-		Module.codeGenImportTable = new WebAssembly.Table({
+-			element: 'anyfunc',
+-			initial: 32
+-		});
+-		Module.codeGenImportTableNextIndex = 0;
+-	}
+-	let fctId = Module.codeGenImportTableNextIndex++;
+-	Module.codeGenImportTable.set(fctId, getWasmTableEntry(functionPtr));
+-	return fctId;
++	if(!Module.codeGenHelpers) Module.codeGenHelpers = [];
++	return Module.codeGenHelpers.push(getWasmTableEntry(functionPtr)) - 1;
+@@ -253,0 +245,2 @@
++	m_functionImports.clear();
++	lastBody.calls.clear();
+@@ -305 +298 @@
+-	CWasmModuleBuilder::FUNCTION function;
++	auto& function = lastBody;
+@@ -313,0 +307 @@
++	lastBody = moduleBuilder.TakeBody();
+@@ -521 +515 @@
+-		if(statement.op != OP_CALL) continue;
++		if((statement.op != OP_CALL) && (statement.op != OP_EXTERNJMP)) continue;
+@@ -531,2 +525,3 @@
+-		auto signatureIterator = m_signatures.find(fctInfo->signature);
+-		if(signatureIterator == std::end(m_signatures))
++		auto functionPtr = src1->m_valueLow;
++		if(m_functionImports.count(functionPtr)) continue;
++		if(!m_signatures.count(fctInfo->signature))
+@@ -535,0 +531,2 @@
++		auto index = moduleBuilder.AddFunctionImport(fctInfo->id, m_signatures.at(fctInfo->signature));
++		m_functionImports.emplace(functionPtr, index);
+@@ -1086,11 +1083,3 @@
+-	auto fctInfo = CWasmFunctionRegistry::FindFunction(src1->m_valueLow);
+-	auto sigIdxIterator = m_signatures.find(fctInfo->signature);
+-	assert(sigIdxIterator != std::end(m_signatures));
+-	auto sigIdx = sigIdxIterator->second;
+-
+-	m_functionStream.Write8(Wasm::INST_I32_CONST);
+-	CWasmModuleBuilder::WriteULeb128(m_functionStream, fctInfo->id);
+-
+-	m_functionStream.Write8(Wasm::INST_CALL_INDIRECT);
+-	m_functionStream.Write8(sigIdx); //Signature index
+-	m_functionStream.Write8(0x00);   //Table index
++	m_functionStream.Write8(Wasm::INST_CALL);
++	lastBody.calls.emplace_back(m_functionStream.GetSize(), src1->m_valueLow);
++	CWasmModuleBuilder::WriteULeb128(m_functionStream, m_functionImports.at(src1->m_valueLow));
+@@ -1108 +1097 @@
+-	//Implemented as a simple indirect call for now (which works fine if the caller returns immediately).
++	//Implemented as a simple call for now (which works fine if the caller returns immediately).
+@@ -1118,11 +1107,3 @@
+-	auto fctInfo = CWasmFunctionRegistry::FindFunction(src1->m_valueLow);
+-	auto sigIdxIterator = m_signatures.find(fctInfo->signature);
+-	assert(sigIdxIterator != std::end(m_signatures));
+-	auto sigIdx = sigIdxIterator->second;
+-
+-	m_functionStream.Write8(Wasm::INST_I32_CONST);
+-	CWasmModuleBuilder::WriteULeb128(m_functionStream, fctInfo->id);
+-
+-	m_functionStream.Write8(Wasm::INST_CALL_INDIRECT);
+-	m_functionStream.Write8(sigIdx); //Signature index
+-	m_functionStream.Write8(0x00);   //Table index
++	m_functionStream.Write8(Wasm::INST_CALL);
++	lastBody.calls.emplace_back(m_functionStream.GetSize(), src1->m_valueLow);
++	CWasmModuleBuilder::WriteULeb128(m_functionStream, m_functionImports.at(src1->m_valueLow));
+--- a/deps/CodeGen/src/MemoryFunction.cpp
++++ b/deps/CodeGen/src/MemoryFunction.cpp
+@@ -48,12 +48,13 @@
+-EM_JS(int, WasmCreateFunction, (emscripten::EM_VAL moduleHandle),
+-{
+-	let module = Emval.toValue(moduleHandle);
+-	let moduleInstance = new WebAssembly.Instance(module, {
+-		env: {
+-			memory: wasmMemory,
+-			fctTable : Module.codeGenImportTable
+-		}
+-	});
+-	let fct = moduleInstance.exports.codeGenFunc;
+-	let fctId = addFunction(fct, 'vi');
+-	return fctId;
++EM_JS(int, WasmCreateFunction, (uintptr_t code, uintptr_t size, int optional),
++{
++	try {
++		const module = new WebAssembly.Module(HEAP8.subarray(code, code + size));
++		const instance = new WebAssembly.Instance(module, {
++			env: { memory: wasmMemory },
++			f: Module.codeGenHelpers
++		});
++		return addFunction(instance.exports.codeGenFunc, 'vi');
++	} catch(error) {
++		if(!optional) throw error;
++		return 0;
++	}
+@@ -64,14 +64,0 @@
+-});
+-EM_JS(emscripten::EM_VAL, WasmCreateModule, (uintptr_t code, uintptr_t size),
+-{
+-	//var fs = require('fs');
+-	let moduleBytes = HEAP8.subarray(code, code + size);
+-	//fs.writeFileSync('module.wasm', moduleBytes);
+-	//{
+-	//	let bytesCopy = new Uint8Array(moduleBytes);
+-	//	let blob = new Blob([bytesCopy], { type: "binary/octet-stream" });
+-	//	let url = URL.createObjectURL(blob);
+-	//	console.log(url);
+-	//}
+-	let module = new WebAssembly.Module(moduleBytes);
+-	return Emval.toHandle(module);
+@@ -90 +77,7 @@
+-CMemoryFunction::CMemoryFunction(const void* code, size_t size)
++CMemoryFunction::CMemoryFunction(CMemoryFunction&& other)
++    : CMemoryFunction()
++{
++	*this = std::move(other);
++}
++
++CMemoryFunction::CMemoryFunction(const void* code, size_t size, bool optional)
+@@ -132 +124,0 @@
+-	m_wasmModule = emscripten::val::take_ownership(WasmCreateModule(reinterpret_cast<uintptr_t>(code), size));
+@@ -134 +126,6 @@
+-	m_code = reinterpret_cast<void*>(WasmCreateFunction(m_wasmModule.as_handle()));
++	m_code = reinterpret_cast<void*>(WasmCreateFunction(reinterpret_cast<uintptr_t>(code), size, optional));
++	if(!m_code) return;
++	//The Wasm table keeps the function and its instance alive until the last block is dropped.
++	m_wasmEntry = std::shared_ptr<void>(m_code, [](void* entry) {
++		WasmDeleteFunction(reinterpret_cast<int>(entry));
++	});
+@@ -169 +166 @@
+-		WasmDeleteFunction(reinterpret_cast<int>(m_code));
++		m_wasmEntry.reset();
+@@ -174,3 +170,0 @@
+-#if defined(MEMFUNC_USE_WASM)
+-	m_wasmModule = emscripten::val();
+-#endif
+@@ -190 +184 @@
+-	std::swap(m_wasmModule, rhs.m_wasmModule);
++	std::swap(m_wasmEntry, rhs.m_wasmEntry);
+@@ -237 +231,2 @@
+-	result.m_wasmModule = m_wasmModule;
++	//Generated code has no mutable globals. CPU state is passed as an argument.
++	result.m_wasmEntry = m_wasmEntry;
+@@ -239 +234 @@
+-	result.m_code = reinterpret_cast<void*>(WasmCreateFunction(m_wasmModule.as_handle()));
++	result.m_code = m_code;
+--- a/deps/CodeGen/src/WasmModuleBuilder.cpp
++++ b/deps/CodeGen/src/WasmModuleBuilder.cpp
+@@ -72,0 +73,7 @@
++uint32 CWasmModuleBuilder::AddFunctionImport(uint32 helperId, uint32 signature)
++{
++	auto index = static_cast<uint32>(m_functionImports.size());
++	m_functionImports.push_back({std::to_string(helperId), signature});
++	return index;
++}
++
+@@ -80,2 +87,3 @@
+-	//We only support a single function at the moment
+-	assert(m_functions.size() == 1);
++	// A hot group contains one dispatcher and up to 24 internal functions.
++	const uint32 count = static_cast<uint32>(m_functions.size());
++	assert(count && count <= 25);
+@@ -125,3 +133,9 @@
+-		WriteSectionHeader(stream, Wasm::SECTION_ID_IMPORT, 0x23);
+-
+-		stream.Write8(2); //Import vector size
++		auto count = static_cast<uint32>(m_functionImports.size()) + 1;
++		uint32 sectionSize = GetULeb128Size(count) + 17; //env.memory and limits
++		for(const auto& entry : m_functionImports)
++		{
++			//Module "f", decimal field name, function kind and type index
++			sectionSize += 2 + 1 + entry.name.size() + 1 + GetULeb128Size(entry.signature);
++		}
++		WriteSectionHeader(stream, Wasm::SECTION_ID_IMPORT, sectionSize);
++		WriteULeb128(stream, count);
+@@ -137,7 +151,8 @@
+-		//Import 1
+-		WriteName(stream, "env");
+-		WriteName(stream, "fctTable");
+-		stream.Write8(Wasm::IMPORT_EXPORT_TYPE_TABLE);
+-		stream.Write8(0x70); //Funcref
+-		stream.Write8(0x00); //Flags
+-		stream.Write8(0x01); //Initial
++		//Only import the helpers this block calls. Index 0 is the first helper.
++		for(const auto& entry : m_functionImports)
++		{
++			WriteName(stream, "f");
++			WriteName(stream, entry.name.c_str());
++			stream.Write8(Wasm::IMPORT_EXPORT_TYPE_FUNCTION);
++			WriteULeb128(stream, entry.signature);
++		}
+@@ -148,6 +163,3 @@
+-		WriteSectionHeader(stream, Wasm::SECTION_ID_FUNCTION, 0x02);
+-
+-		stream.Write8(1); //Function vector size
+-
+-		//Function 0
+-		stream.Write8(0); //Signature index
++		WriteSectionHeader(stream, Wasm::SECTION_ID_FUNCTION, count + 1);
++		stream.Write8(count);
++		for(uint32 i = 0; i < count; i++) stream.Write8(0); // (i32 context) -> void
+@@ -158 +170,2 @@
+-		WriteSectionHeader(stream, Wasm::SECTION_ID_EXPORT, 15);
++		auto functionIndex = static_cast<uint32>(m_functionImports.size());
++		WriteSectionHeader(stream, Wasm::SECTION_ID_EXPORT, 14 + GetULeb128Size(functionIndex));
+@@ -165 +178 @@
+-		stream.Write8(0); //Function index
++		WriteULeb128(stream, functionIndex); //Defined functions follow function imports
+@@ -169,51 +182,53 @@
+-	{
+-		const auto& function = m_functions[0];
+-
+-		assert(function.localI32Count < 0x80);
+-		assert(function.localI64Count < 0x80);
+-		assert(function.localF32Count < 0x80);
+-		assert(function.localV128Count < 0x80);
+-
+-		uint32 localDeclCount = 0;
+-		if(function.localI32Count != 0) localDeclCount++;
+-		if(function.localI64Count != 0) localDeclCount++;
+-		if(function.localF32Count != 0) localDeclCount++;
+-		if(function.localV128Count != 0) localDeclCount++;
+-		uint32 localDeclSize = (localDeclCount * 2) + 1;
+-		uint32 functionBodySize = function.code.size() + localDeclSize;
+-
+-		uint32 sectionSize =
+-		    1 + //Vector size
+-		    GetULeb128Size(functionBodySize) +
+-		    functionBodySize;
+-
+-		WriteSectionHeader(stream, Wasm::SECTION_ID_CODE, sectionSize);
+-
+-		stream.Write8(1); //Function vector size
+-
+-		//Function 0
+-		WriteULeb128(stream, functionBodySize); //Function body size
+-		WriteULeb128(stream, localDeclCount);   //Local declaration count
+-		if(function.localI32Count != 0)
+-		{
+-			WriteULeb128(stream, function.localI32Count); //Local type count
+-			stream.Write8(Wasm::TYPE_I32);
+-		}
+-		if(function.localI64Count != 0)
+-		{
+-			WriteULeb128(stream, function.localI64Count);
+-			stream.Write8(Wasm::TYPE_I64);
+-		}
+-		if(function.localF32Count != 0)
+-		{
+-			WriteULeb128(stream, function.localF32Count);
+-			stream.Write8(Wasm::TYPE_F32);
+-		}
+-		if(function.localV128Count != 0)
+-		{
+-			WriteULeb128(stream, function.localV128Count);
+-			stream.Write8(Wasm::TYPE_V128);
+-		}
+-
+-		stream.Write(function.code.data(), function.code.size());
+-	}
++	uint32 codeSize = 1;
++	for(const auto& function : m_functions)
++	{
++		auto size = BodySize(function);
++		codeSize += GetULeb128Size(size) + size;
++	}
++	WriteSectionHeader(stream, Wasm::SECTION_ID_CODE, codeSize);
++	stream.Write8(count);
++	for(const auto& function : m_functions) WriteBody(stream, function);
++}
++
++uint32 CWasmModuleBuilder::BodySize(const FUNCTION& function)
++{
++	uint32 size = 1 + function.code.size();
++	for(auto locals : {function.localI32Count, function.localI64Count, function.localF32Count, function.localV128Count})
++	{
++		if(locals) size += GetULeb128Size(locals) + 1;
++	}
++	return size;
++}
++
++void CWasmModuleBuilder::WriteBody(Framework::CStream& stream, const FUNCTION& function)
++{
++	const auto functionBodySize = BodySize(function);
++	uint32 localDeclCount = 0;
++	for(auto locals : {function.localI32Count, function.localI64Count, function.localF32Count, function.localV128Count})
++	{
++		if(locals) localDeclCount++;
++	}
++	WriteULeb128(stream, functionBodySize); //Function body size
++	WriteULeb128(stream, localDeclCount);   //Local declaration count
++	if(function.localI32Count != 0)
++	{
++		WriteULeb128(stream, function.localI32Count); //Local type count
++		stream.Write8(Wasm::TYPE_I32);
++	}
++	if(function.localI64Count != 0)
++	{
++		WriteULeb128(stream, function.localI64Count);
++		stream.Write8(Wasm::TYPE_I64);
++	}
++	if(function.localF32Count != 0)
++	{
++		WriteULeb128(stream, function.localF32Count);
++		stream.Write8(Wasm::TYPE_F32);
++	}
++	if(function.localV128Count != 0)
++	{
++		WriteULeb128(stream, function.localV128Count);
++		stream.Write8(Wasm::TYPE_V128);
++	}
++
++	stream.Write(function.code.data(), function.code.size());

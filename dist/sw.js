@@ -1,6 +1,6 @@
-const VERSION='0.0.1-pwa27';
+const VERSION='0.0.1-pwa28';
 // Updated by scripts/build-assets.py after all runtime files are finalized.
-const MANIFEST_HASH='b88c7579f23545101718f03ab34af35433f323ddd59917bc3b0e06f2f53618df';
+const MANIFEST_HASH='8c3750c36c3bbafc199b17f6c7defacd26c6c50e49c207cd6c7f47c7c577ca57';
 const SCOPE=new URL(self.registration.scope);
 const CACHE='web-nds:'+SCOPE.pathname+':'+VERSION;
 const MANIFEST_URL=new URL('assets-manifest.json?v='+VERSION,SCOPE).href;

@@ -1,12 +1,31 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {PlayEngine} from '../../dist/play-engine.mjs';
+import {PlayEngine,iosWebKit,playMode} from '../../dist/play-engine.mjs';
+
+const iPhone='Mozilla/5.0 (iPhone; CPU iPhone OS 27_2_1 like Mac OS X) AppleWebKit/605.1.15';
+const mac='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) AppleWebKit/605.1.15 Version/27.2 Safari/605.1.15';
+for(const [nav,enabled] of [
+ [{userAgent:iPhone+' Mobile/15E148'},true],
+ [{userAgent:iPhone+' CriOS/145.0 Mobile/15E148 Safari/604.1'},true],
+ [{userAgent:'Mozilla/5.0 (iPad; CPU OS 18_5 like Mac OS X) AppleWebKit/605.1.15'},true],
+ [{userAgent:mac,platform:'MacIntel',maxTouchPoints:5},true],
+ [{userAgent:mac,platform:'MacIntel',maxTouchPoints:0},false],
+ [{userAgent:iPhone+' Chrome/145.0'},false],
+ [{userAgent:'Mozilla/5.0 (Android 15) AppleWebKit/537.36 Chrome/145.0 Mobile'},false],
+ [{userAgent:'Mozilla/5.0 (iPhone) Gecko/20100101 Firefox/145.0'},false],
+ [{},false],
+]){
+ assert.equal(iosWebKit(nav),enabled,nav.userAgent);
+ assert.equal(playMode('ios',nav),enabled?'ios':'gs');
+ assert.equal(playMode(undefined,nav),'standard');
+ for(const mode of ['standard','mobile','ee75','gs','gs75'])assert.equal(playMode(mode,nav),mode);
+}
 
 const file = name => readFileSync(new URL('../../dist/' + name, import.meta.url));
 const module = file('play-engine.mjs').toString();
 const manifest = JSON.parse(file('assets-manifest.json'));
-for(const build of ['play-mobile','play-gs']){
+for(const build of ['play-mobile','play-gs','play-ios']){
  for (const name of ['Play.js', 'Play.wasm']) {
   const bytes = file(build + '/' + name);
   const digest = createHash('sha256').update(bytes).digest('hex');
@@ -14,7 +33,7 @@ for(const build of ['play-mobile','play-gs']){
  }
  assert.ok(WebAssembly.validate(file(build + '/Play.wasm')));
 }
-assert.equal(manifest.assets.some(e => /^play(-(mobile|gs))?\//.test(e.path)), false);
+assert.equal(manifest.assets.some(e => /^play(-(mobile|gs|ios))?\//.test(e.path)), false);
 
 // At 30 browser callbacks per second and two GS ticks per callback, report
 // separate rates. No sampling, stale average or time accumulation while paused.
@@ -66,6 +85,16 @@ try {
  assert.deepEqual(engine.rates,{core:60,visible:30,worker:true,wait:15,draws:129});
  engine.pause();
  assert.deepEqual(pauses,[false,true]);
+ // Report the optional iOS group counter, including the compilation fallback.
+ for(const groups of [0,9,-1]){
+  engine.module.getWebGroups=()=>groups;
+  engine.resume();
+  engine.presentFrame();
+  time+=3000;
+  engine.presentFrame();
+  assert.equal(engine.rates.groups,groups);
+  engine.pause();
+ }
 } finally {
  engine.stop();
  performance.now=original;

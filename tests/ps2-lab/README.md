@@ -30,6 +30,9 @@ WebKit 测试需安装 Playwright WebKit。设置 `PLAY_ASSET_DIR` 可从本机�
 ```sh
 WEBKIT=1 BENCHMARK_SECONDS=5 python3 -B tests/ps2-lab/adapter.py
 WEBKIT=1 BENCHMARK_GRAPHICS=1 BENCHMARK_SECONDS=10 python3 -B tests/ps2-lab/adapter.py
+WEBKIT=1 BENCHMARK_IOS=1 BENCHMARK_SECONDS=12 python3 -B tests/ps2-lab/adapter.py
 ```
 
-每种负载都会先后正序、逆序运行五档模式，预热 1.8 秒后采样。`base` 运行默认绘制循环，`LWL` 在循环的分支延迟槽加入一条读取指令，反复触发 Wasm 辅助函数。`graphics` 每次垂直消隐绘制 128 块图案，共 1,024 个三角形，还会把变色分量经过浮点转换及两处 VU 数据内存读写。`gs` 统计每秒内核 GS 计数增量，`observed` 统计浏览器每秒观察到的更新次数。LWL 是专门的压力测试，其提升比例不适用于一般游戏。EE 75% 每个模拟周期执行的指令数更少，需另行核对实际游戏动作、声音和计时。
+前两条命令先后正序、逆序运行五档模式，预热 1.8 秒后采样。`base` 运行默认绘制循环，`LWL` 在循环的分支延迟槽加入一条读取指令，反复触发 Wasm 辅助函数。`graphics` 每次垂直消隐绘制 128 块图案，共 1,024 个三角形，还会把变色分量经过浮点转换及两处 VU 数据内存读写。`gs` 统计每秒内核 GS 计数增量，`observed` 统计浏览器每秒观察到的更新次数。LWL 是专门的压力测试，其提升比例不适用于一般游戏。EE 75% 每个模拟周期执行的指令数更少，需另行核对实际游戏动作、声音和计时。
+
+`BENCHMARK_IOS=1` 对照正常主频下的并行版和 iOS 版。每帧更新 1,024 个粒子各 112 次，调用浮点运算、分支和子程序，再绘制 288 块图案和背景。单独的功能测试还会核对一个粒子的计算结果，检查指令组已启用、跨模式记忆卡和离线启动。桌面浏览器仅模拟 iPhone 的用户代理来选择内核，不能预测实机游戏帧率、温度或续航。

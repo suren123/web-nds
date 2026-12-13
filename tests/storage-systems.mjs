@@ -179,7 +179,7 @@ const otherPS2 = await importGame(content(program,'elf'),nds);
 assert.equal((await getGame(otherPS2.id)).ps2Mode,undefined);
 await removeGameROM(ps2.id);
 assert.equal((await importGame(content(iso,'iso'),nds)).ps2Mode,'mobile');
-for(const mode of ['gs','gs75']){
+for(const mode of ['gs','gs75','ios']){
  await putPS2Mode(ps2.id,mode);
  assert.equal((await getGame(ps2.id)).ps2Mode,mode);
  assert.equal((await getGame(otherPS2.id)).ps2Mode,undefined);

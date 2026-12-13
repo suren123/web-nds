@@ -4,8 +4,8 @@ from struct import pack, pack_into, unpack_from
 from probe import build_elf
 
 
-def build_graphics_elf() -> bytearray:
-    """Draw 128 shaded octagons per vertical blank over the probe's moving color.
+def build_graphics_elf(rows=8) -> bytearray:
+    """Draw 16 shaded octagons per row per vertical blank over the probe's moving color.
 
     Each tile has a different scissor rectangle, alternating opaque and blended
     primitives. That should split Play!'s OpenGL draws into 128 triangle batches
@@ -34,7 +34,9 @@ def build_graphics_elf() -> bytearray:
     register(0x42, 0x44)
     rim = [(0, -21), (11, -15), (15, 0), (11, 15),
            (0, 21), (-11, 15), (-15, 0), (-11, -15)]
-    for row in range(8):
+    assert 1 <= rows <= 18
+    for index in range(rows):
+        row = index % 8
         for col in range(16):
             left, top = col * 40, row * 56
             cx, cy = left + 20, top + 28

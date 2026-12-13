@@ -14,6 +14,21 @@ const gs={base:new URL('./play-gs/',import.meta.url),version:'c15873b5-gs1',asse
  'Play.js':[205102,'c47a0406b90b0370c598f2856daa3672408791a45c9a206503510263ea7ef5dd'],
  'Play.wasm':[2243775,'7df7922f38d751a31364a053b1d0c2741e8631ca4c3bf92d78f5e8fb253f31b3']
 }};
+const ios={base:new URL('./play-ios/',import.meta.url),version:'c15873b5-ios1',assets:{
+ 'Play.js':[205492,'034ca48f4ddc3ab8ab9a2f21221a0c55b7ab72a64489ad2e1df4c467ef3c62bb'],
+ 'Play.wasm':[2258350,'48d526ba6c51fb4172794e44ac7045895e448bcb1f9df9d8b1237d2f82ba9409']
+}};
+// iPadOS can identify itself as desktop Safari. Keep the iOS build opt-in
+// and out of desktop and Android downloads, even after restoring a backup.
+export function iosWebKit(nav=globalThis.navigator){
+ const ua=nav?.userAgent||'';
+ return /AppleWebKit\//.test(ua)&&!/(?:Chrome|Chromium|Firefox)\/|Android/i.test(ua)&&
+  (/iPhone|iPad|iPod/i.test(ua)||(nav.platform==='MacIntel'&&nav.maxTouchPoints>1));
+}
+export function playMode(mode,nav){
+ if(mode==='ios'&&!iosWebKit(nav))return 'gs';
+ return mode||'standard';
+}
 async function readAsset({base,version,assets},name,signal){
  const cacheName='web-nds-play:'+base.pathname+':'+version;
  const [size,hash]=assets[name],url=new URL(name,base);
@@ -201,9 +216,9 @@ export class PlayEngine {
   if(!elf&&!/\.iso$/i.test(file.name))throw Error('请选择 PS2 ISO 或 ELF 文件');
   if(!this.audio)this.sound();
   this.onStatus?.('正在载入 Play! 内核…');
-  const mode=this.context.ps2Mode;
-  const build=mode==='gs'||mode==='gs75'?gs:mode==='mobile'||mode==='ee75'?mobile:standard;
-  const glError='PS2 图形输出失败，请切回「移动优化」';
+  const mode=playMode(this.context.ps2Mode);
+  const build=mode==='ios'?ios:mode==='gs'||mode==='gs75'?gs:mode==='mobile'||mode==='ee75'?mobile:standard;
+  const glError=build===ios?'iOS 图形输出失败，请切回「并行优化」':'PS2 图形输出失败，请切回「移动优化」';
   const [js,wasmBinary]=await Promise.all(['Play.js','Play.wasm'].map(name=>readAsset(build,name,signal)));
   signal.throwIfAborted();
   const frame=this.frame=document.createElement('iframe');
@@ -219,7 +234,7 @@ export class PlayEngine {
   canvas.height=480;
   canvas.style.cssText='display:block;width:100vw;height:100vh';
   doc.body.append(canvas);
-  this.useGS=build===gs;
+  this.useGS=build===gs||build===ios;
   const fail=message=>{
    if(signal.aborted)return;
    if(!this.loaded){this.controller.abort(Error(message));return;}
@@ -264,7 +279,7 @@ export class PlayEngine {
   this.module=vm;
   vm.FS.mkdir('/work');
   vm.discImageDevice=discDevice(vm,file,signal,fail);
-  if(build===gs){
+  if(this.useGS){
    vm.onPlayPresent=()=>{if(!signal.aborted)this.framesReceived++;};
    vm.ccall('initVm',null,['number'],[mode==='gs75'?75:100]);
    while(!vm.getGsStatus()){
@@ -359,6 +374,7 @@ export class PlayEngine {
    this.rates={core:Math.round(ticks*1000/elapsed),visible:Math.round(sample.changes*1000/elapsed)};
    if(this.useGS){
     this.rates.worker=!!this.output;
+    if(this.module.getWebGroups)this.rates.groups=this.module.getWebGroups();
     this.rates.wait=Math.min(100,Math.round(((next.wait-sample.wait)>>>0)/(10*elapsed)));
     this.rates.draws=ticks>0?Math.round(((next.draws-sample.draws)>>>0)/ticks):0;
    }

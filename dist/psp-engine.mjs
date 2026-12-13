@@ -1,8 +1,8 @@
 // PPSSPP 1.20.4-wasm (SDL2/WebGL 2). Keep the emulator's canvas, gamepad,
 // MEMFS, worker pool and audio inside an individual game session.
-import {pspAssets} from './psp-assets.mjs?v=0.0.1-pwa27';
-import {packPSPSave,restorePSPSave} from './psp-save.mjs?v=0.0.1-pwa27';
-import {fileExtension} from './systems.mjs?v=0.0.1-pwa27';
+import {pspAssets} from './psp-assets.mjs?v=0.0.1-pwa28';
+import {packPSPSave,restorePSPSave} from './psp-save.mjs?v=0.0.1-pwa28';
+import {fileExtension} from './systems.mjs?v=0.0.1-pwa28';
 
 const ROOT='/home/web_user/.config/ppsspp/PSP', SAVES=ROOT+'/SAVEDATA';
 // SDL reads the browser's standard gamepad layout, including analog values.

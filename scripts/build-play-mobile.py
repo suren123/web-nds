@@ -29,8 +29,8 @@ SOURCES = [
 ]
 
 
-def apply_gs(root):
-    patch = HERE / 'play-gs.patch'
+def apply_patch(root, name):
+    patch = HERE / name
     # A few upstream files use CRLF. Normalize only the patch targets.
     for line in patch.read_text().splitlines():
         if line.startswith('--- a/'):
@@ -39,7 +39,7 @@ def apply_gs(root):
     run(['patch', '--batch', '-p1', '--fuzz=0', '-i', patch], cwd=root, check=True)
 
 
-def prepare(folder, gs=False):
+def prepare(folder, gs=False, ios=False):
     root = folder / 'Play--c15873b5'
     for target, repo, ref, digest in SOURCES:
         with urlopen(f'https://codeload.github.com/{repo}/tar.gz/{ref}', timeout=90) as response:
@@ -55,23 +55,27 @@ def prepare(folder, gs=False):
     vm = root / 'Source/PS2VM.cpp'
     vm.write_text(vm.read_text())
     run(['patch', '--batch', '-p1', '--fuzz=0', '-i', HERE / 'play-mobile.patch'], cwd=root, check=True)
-    if gs:
-        apply_gs(root)
+    if gs or ios:
+        apply_patch(root, 'play-gs.patch')
+    if ios:
+        apply_patch(root, 'play-ios.patch')
     return root
 
 
-def stage(root, output, gs=False):
+def stage(root, output, gs=False, ios=False):
     output.mkdir(parents=True, exist_ok=True)
     built = root / 'build_cmake/build/wasm-ninja/Source/ui_js/Release'
     for asset in ['Play.js', 'Play.wasm']:
         data = (built / asset).read_bytes()
         print(asset, len(data), sha256(data).hexdigest())
         (output / asset).write_bytes(data)
-    variant = 'GS 1' if gs else 'mobile 1'
+    variant = 'iOS 1' if ios else 'GS 1' if gs else 'mobile 1'
     notices = [f'Web Arcade {variant}, based on https://github.com/jpd002/Play-/tree/c15873b5',
                'Modified Wasm calls, output context and optional EE clock. See scripts/play-mobile.patch.']
-    if gs:
+    if gs or ios:
         notices.append('Modified WebGL, worker presentation, VM pause, counters, VU data access and Wasm code generation. See scripts/play-gs.patch.')
+    if ios:
+        notices.append('Modified WebKit Wasm block dispatch, renderer, SPU mixing and worker pacing. See scripts/play-ios.patch.')
     for license_file in [
         'License.txt', 'deps/Framework/License.txt', 'deps/CodeGen/License.txt', 'deps/Nuanceur/License.txt',
         'deps/libchdr/LICENSE.txt', 'deps/libchdr/deps/zlib-1.3.1/LICENSE', 'deps/libchdr/deps/zstd-1.5.6/LICENSE',
@@ -89,14 +93,15 @@ if __name__ == '__main__':
     cli = ArgumentParser(description=__doc__)
     cli.add_argument('output', type=Path)
     cli.add_argument('--gs', action='store_true', help='Build the experimental GS variant on top of mobile')
+    cli.add_argument('--ios', action='store_true', help='Build the WebKit variant on top of GS')
     args = cli.parse_args()
     if ' 4.0.1 ' not in check_output(['emcc', '--version'], text=True).splitlines()[0]:
         raise SystemExit('Activate emsdk 4.0.1 first')
     with TemporaryDirectory() as tmp:
-        root = prepare(Path(tmp), args.gs)
+        root = prepare(Path(tmp), args.gs, args.ios)
         flags = '-O3 -DNDEBUG -msimd128'
         run(['emcmake', 'cmake', '--preset', 'wasm-ninja', '-DBUILD_PSFPLAYER=OFF',
              '-DCMAKE_CXX_FLAGS_RELEASE=' + flags, '-DCMAKE_C_FLAGS_RELEASE=' + flags], cwd=root, check=True)
         run(['cmake', '--build', 'build_cmake/build/wasm-ninja', '--config', 'Release',
              '--target', 'Play', '-j4'], cwd=root, check=True)
-        stage(root, args.output, args.gs)
+        stage(root, args.output, args.gs, args.ios)

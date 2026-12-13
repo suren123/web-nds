@@ -14,6 +14,7 @@ from threading import Thread
 from PIL import Image
 from playwright.sync_api import sync_playwright
 from graphics import build_graphics_elf
+from particles import build_cpu_elf
 from probe import build_elf, WORKER
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -92,6 +93,7 @@ def prepare(folder):
     shutil.copy(ROOT / 'dist/play-engine.mjs', folder)
     shutil.copytree(ROOT / 'dist/play-mobile', folder / 'play-mobile')
     shutil.copytree(ROOT / 'dist/play-gs', folder / 'play-gs')
+    shutil.copytree(ROOT / 'dist/play-ios', folder / 'play-ios')
     if 'PLAY_ASSET_DIR' in os.environ:
         shutil.copytree(os.environ['PLAY_ASSET_DIR'], folder / 'play')
     else:
@@ -102,7 +104,7 @@ def prepare(folder):
 def check_frames(page, ext, mode='standard'):
     page.evaluate('args=>boot(...args)', [ext, mode])
     page.wait_for_function("engine.module.getFrames()>3", timeout=15000)
-    graphics = mode in ('gs', 'gs75')
+    graphics = mode in ('gs', 'gs75', 'ios')
     if graphics:
         # With worker rendering the visible canvas is a bitmap sink. Asking it
         # for a WebGL context would test the wrong surface.
@@ -146,20 +148,35 @@ def check_pause(page):
         (!engine.useGS || engine.framesReceived>shown+1)""", arg=paused, timeout=15000)
 
 
-def benchmark(page, folder, seconds, graphics=False):
+# Exercise the opt-in iOS profile on desktop Playwright engines. This only
+# simulates build selection, never a device's GPU, thermals or WebKit version.
+IPHONE_UA = """Object.defineProperty(navigator, 'userAgent', {value:
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 27_2_1 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148'
+});"""
+
+
+def benchmark(page, folder, seconds, graphics=False, ios=False):
     # Exercise both direct memory access and the path through a Wasm helper.
     # This synthetic loop does not measure any particular commercial game.
-    for workload in (['graphics'] if graphics else ['base', 'LWL']):
-        data = build_graphics_elf() if graphics else build_elf()
+    workloads = ['graphics'] if graphics else ['base', 'LWL']
+    modes = ['standard', 'mobile', 'ee75', 'gs', 'gs75']
+    if ios:
+        workloads, modes = ['mixed'], ['gs', 'ios']
+    for workload in workloads:
+        if workload == 'mixed':
+            data = build_cpu_elf(112, True, 18)
+        else:
+            data = build_graphics_elf() if graphics else build_elf()
         if workload == 'LWL':
             # Fill the delay slot of the loop with LWL $13,3($10).
             offset = data.index(pack('<II', 0x1580FFFE, 0))
             pack_into('<I', data, offset + 4, 0x894D0003)
         (folder / 'lab.iso').write_bytes(build_iso(data))
-        modes = ['standard', 'mobile', 'ee75', 'gs', 'gs75']
         for mode in modes + modes[::-1]:
             page.reload()
             page.wait_for_function('window.files?.iso?.size>1024')
+            if ios:
+                page.evaluate(IPHONE_UA)
             page.evaluate("mode=>boot('iso',mode)", mode)
             page.wait_for_timeout(1800)
             rates = page.evaluate("""ms=>new Promise(resolve=>{
@@ -181,6 +198,8 @@ def benchmark(page, folder, seconds, graphics=False):
             })""", seconds * 1000)
             print(workload, mode, rates, flush=True)
             assert rates['gs'] > 0 and rates['observed'] > 0
+            if mode == 'ios':
+                assert page.evaluate('engine.module.getWebGroups()>0')
             assert not page.evaluate('errors')
             page.evaluate('engine.stop()')
     (folder / 'lab.iso').write_bytes(build_iso(build_elf()))
@@ -205,8 +224,9 @@ def exercise(context, url, folder):
     page.wait_for_function('window.files?.iso?.size>1024')
     assert page.evaluate("crossOriginIsolated && typeof SharedArrayBuffer==='function'")
     graphics = os.environ.get('BENCHMARK_GRAPHICS') == '1'
-    if seconds := int(os.environ.get('BENCHMARK_SECONDS', '5' if graphics else '0')):
-        benchmark(page, folder, seconds, graphics)
+    ios = os.environ.get('BENCHMARK_IOS') == '1'
+    if seconds := int(os.environ.get('BENCHMARK_SECONDS', '5' if graphics or ios else '0')):
+        benchmark(page, folder, seconds, graphics, ios)
     check_frames(page, 'elf')
     pressed = page.evaluate("""()=>{
         const keys = [];
@@ -280,6 +300,23 @@ def exercise(context, url, folder):
             && (await engine.readSave()).join()===saved.join();
     }""")
     page.evaluate('engine.stop()')
+    # Force repeated EE branches, function calls, FPU work and VBlank waits.
+    # Verify the actual optimized code path and then the cached reboot.
+    (folder / 'particles.iso').write_bytes(build_iso(build_cpu_elf(52, True, verify=True)))
+    page.evaluate(IPHONE_UA)
+    page.evaluate("""async ()=>{
+        const response=await fetch('particles.iso');
+        files.iso=new File([await response.blob()],'particles.iso');
+    }""")
+    for offline in [False, True]:
+        if offline:
+            shutil.rmtree(folder / 'play-ios')
+        check_frames(page, 'iso', 'ios')
+        page.wait_for_function('engine.module.getWebGroups()>0', timeout=10000)
+        page.evaluate('engine.pause(); engine.resume(); engine.pause(); engine.resume()')
+        check_pause(page)
+        assert page.evaluate('async ()=>(await engine.readSave()).join()===saved.join()')
+        page.evaluate('engine.stop()')
     assert not page.evaluate('errors') and not errors, errors
     print("Play! input, mute, pause, resume, card roundtrip and offline restart passed")
 

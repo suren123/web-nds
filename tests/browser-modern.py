@@ -14,7 +14,8 @@ from PIL import Image
 from playwright.sync_api import sync_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[1]
-serve = runpy.run_path(str(ROOT / 'tests/browser-pwa.py'))['serve']
+pwa = runpy.run_path(str(ROOT / 'tests/browser-pwa.py'))
+serve = pwa['serve']
 LANDSCAPE = {'width': 874, 'height': 402}
 PORTRAIT = {'width': 402, 'height': 874}
 THREE_URL = 'https://raw.githubusercontent.com/DomenicoGonnelli/gaemboy-3ds-web/**'
@@ -76,7 +77,7 @@ def exercise(context, base, folder, served):
         expect(loc('#detailScaleRow')).to_be_hidden()
 
     def running():
-        expect(loc('body')).to_have_class('focus', timeout=65000)
+        expect(loc('body.focus')).to_have_count(1, timeout=65000)
         expect(loc('#exitFocus')).to_be_visible()
         expect(loc('#gameDialog')).to_be_hidden()
         assert page.evaluate("crossOriginIsolated && typeof SharedArrayBuffer==='function'")
@@ -108,6 +109,7 @@ def exercise(context, base, folder, served):
 
     try:
         page.goto(base)
+        ios = bool(os.getenv('WEBKIT'))
         expect(loc('#importEmpty')).to_be_visible()
         assert not page.evaluate('crossOriginIsolated')
         click('openSettings')
@@ -115,6 +117,7 @@ def exercise(context, base, folder, served):
         click('homeBack')
         upload('Color.iso', 'PS2')
         expect(loc('#ps2Mode')).to_have_value('standard')
+        expect(loc('#ps2Mode option[value=ios]')).to_have_count(int(ios))
         loc('#ps2Mode').select_option('ee75')
         expect(loc('#ps2Hint')).to_be_visible()
         loc('#ps2Mode').select_option('mobile')
@@ -123,6 +126,9 @@ def exercise(context, base, folder, served):
         expect(loc('#ps2Hint')).to_be_visible()
         loc('#ps2Mode').select_option('gs')
         expect(loc('#ps2Hint')).to_be_hidden()
+        if ios:
+            loc('#ps2Mode').select_option('ios')
+            expect(loc('#ps2Hint')).to_be_hidden()
         expect(loc('#playGame')).to_be_enabled()
         with page.expect_navigation(timeout=65000) as nav:
             click('playGame')
@@ -145,6 +151,8 @@ def exercise(context, base, folder, served):
         click('exitFocus')
         expect(loc('#ps2Rates')).to_contain_text('帧/秒')
         expect(loc('#ps2Rates')).to_contain_text('渲染 · 图形等待')
+        assert ('iOS' in loc('#ps2Rates').inner_text()) == ios
+        assert page.evaluate("(async()=> (await caches.keys()).some(key=>key.includes('/play-ios/')))()") == ios
         print('PS2', loc('#ps2Rates').inner_text())
         click('resumeGame')
         running()
@@ -157,7 +165,7 @@ def exercise(context, base, folder, served):
         expect(loc('#saveSnapshot')).to_be_hidden()
         back()
         loc('.game-card').click()
-        expect(loc('#ps2Mode')).to_have_value('gs')
+        expect(loc('#ps2Mode')).to_have_value('ios' if ios else 'gs')
         loc('#ps2Mode').select_option('standard')
         expect(loc('#homeBack')).to_be_enabled()
         click('homeBack')
@@ -225,8 +233,9 @@ if __name__ == '__main__':
         try:
             webkit = os.getenv('WEBKIT')
             browser = pw.webkit if webkit else pw.chromium
-            options = {} if webkit else dict(executable_path=shutil.which('chromium'),
-                                             args=['--enable-unsafe-swiftshader'])
+            # Exercise the iOS opt-in UI with a simulated iPhone UA on desktop WebKit.
+            options = (dict(user_agent=pwa['IPHONE_UA']) if webkit else
+                       dict(executable_path=shutil.which('chromium'), args=['--enable-unsafe-swiftshader']))
             context = browser.launch_persistent_context(
                 folder / 'profile', viewport=LANDSCAPE, has_touch=True, **options)
             try:
