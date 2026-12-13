@@ -1,6 +1,6 @@
-import {dbEntries, dbGet} from './storage.mjs?v=0.0.1-pwa29';
-import {DEFAULT_LAYOUT_KEY, GAME_ID, defaultLayoutKey, saveFilename, systemForId, validateSave} from './library.mjs?v=0.0.1-pwa29';
-import {SYSTEMS} from './systems.mjs?v=0.0.1-pwa29';
+import {dbEntries, dbGet} from './storage.mjs?v=0.0.1-pwa30';
+import {DEFAULT_LAYOUT_KEY, GAME_ID, defaultLayoutKey, saveFilename, systemForId, validateSave} from './library.mjs?v=0.0.1-pwa30';
+import {SYSTEMS} from './systems.mjs?v=0.0.1-pwa30';
 const LIMIT=67108864;
 export function encodeSave(bytes){let text='';for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(text);}
 const legacySaveId = /^[a-f0-9]{64}-[0-9]+$/;

@@ -1,4 +1,4 @@
-import {W,H,rects,expanded,overlap,contains,hit,screens,screenRatio,isCustom,isShoulder,assignable,keyLabel} from './layout.mjs?v=0.0.1-pwa29';
+import {W,H,rects,expanded,overlap,contains,hit,screens,screenRatio,isCustom,isShoulder,assignable,keyLabel} from './layout.mjs?v=0.0.1-pwa30';
 export const circleControls=s=>rects(s).filter(r=>r.kind==='face'||r.kind==='custom');
 export const objectFor=(s,id)=>id==='dpad'?s.dpad:s.faces.find(r=>r.id===id)||s.buttons.find(r=>r.id===id&&!r.hidden)||s.screens[id];
 export function geometry(s,id){return rects(s).find(r=>r.id===id)||{id,...s.screens[id],height:s.screens[id].width*screenRatio(s,id)};}

@@ -101,7 +101,7 @@ def prepare(folder):
                         '--output', str(folder / 'play')], check=True)
 
 
-def check_frames(page, ext, mode='standard'):
+def check_frames(page, ext, mode='standard', feedback=False):
     page.evaluate('args=>boot(...args)', [ext, mode])
     page.wait_for_function("engine.module.getFrames()>3", timeout=15000)
     graphics = mode in ('gs', 'gs75', 'ios')
@@ -128,6 +128,13 @@ def check_frames(page, ext, mode='standard'):
                 # The center gutter changes color. Also require a shaded tile
                 # so a plain background cannot accidentally pass this test.
                 assert frame.getpixel((20, 44))[2] > 200
+            if feedback:
+                assert frame.getpixel((10, 27))[:3] == (244, 34, 206)
+                assert frame.getpixel((154, 97))[:3] == (244, 34, 206)
+                samples = [frame.getpixel((x, y))[:3] for y in (92, 124, 156) for x in (216, 248)]
+                assert samples == [(65, 223, 48), (34, 112, 239),
+                                   (65, 223, 48), (236, 85, 56),
+                                   (242, 190, 63), (236, 85, 56)], samples
             colors.append(rgb)
         if len(set(colors)) >= 2:
             break
@@ -327,6 +334,7 @@ def exercise(context, url, folder):
         (folder / name).write_bytes(build_iso(build_cpu_elf(52, True, verify=True, wide=offline)))
         select_iso(name)
         check_frames(page, 'iso', 'ios')
+        assert not page.evaluate('engine.previousIOS')
         page.wait_for_function('engine.module.getWebGroups()>0', timeout=10000)
         page.wait_for_function('engine.module.getWebMetric(4)>0 && engine.module.getWebMetric(1)>5',
                                timeout=10000)
@@ -334,19 +342,23 @@ def exercise(context, url, folder):
         check_pause(page)
         assert page.evaluate('async ()=>(await engine.readSave()).join()===saved.join()')
         page.evaluate('engine.stop()')
+    (folder / 'feedback.iso').write_bytes(build_iso(build_graphics_elf(feedback=True)))
+    select_iso('feedback.iso')
+    check_frames(page, 'iso', 'ios', feedback=True)
+    page.evaluate('engine.stop()')
     # Simulate an offline launch immediately after updating the app shell,
     # with the previous version of the optional iOS core still in Cache Storage.
     if previous := os.getenv('PLAY_IOS_PREVIOUS_DIR'):
         shutil.copytree(previous, folder / 'old')
         page.evaluate("""async ()=>{
-            await caches.delete('web-nds-play:/play-ios/:c15873b5-ios2');
-            const cache=await caches.open('web-nds-play:/play-ios/:c15873b5-ios1');
+            await caches.delete('web-nds-play:/play-ios/:c15873b5-ios3');
+            const cache=await caches.open('web-nds-play:/play-ios/:c15873b5-ios2');
             for(const name of ['Play.js','Play.wasm'])
                 await cache.put(new URL('play-ios/'+name,location),await fetch('old/'+name));
         }""")
         select_iso('graphics.iso')
         check_frames(page, 'iso', 'ios')
-        assert page.evaluate('engine.module.getWebMetric===undefined && !!engine.module.getWebGroups')
+        assert page.evaluate('engine.previousIOS && !!engine.module.getWebMetric && !!engine.module.getWebGroups')
         assert page.evaluate('async ()=>(await engine.readSave()).join()===saved.join()')
         page.evaluate('engine.stop()')
         print('Verified offline iOS fallback with previous cached core')

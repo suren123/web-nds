@@ -552,20 +552,128 @@
 +
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 +++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
-@@ -1,0 +2,4 @@
+@@ -1,0 +2,5 @@
 +#include <webgl/webgl1.h>
++#include <webgl/webgl2.h>
 +#include <emscripten/threading.h>
 +#include <atomic>
 +extern std::atomic<int> gsStatus;
-@@ -108,0 +113 @@
+@@ -102,0 +108,2 @@
++	m_feedbackTexture.Reset();
++	m_feedbackWidth = m_feedbackHeight = 0;
+@@ -108,0 +116 @@
 +	glDeleteSamplers(16, m_samplers);
-@@ -206,4 +211 @@
+@@ -178,52 +186,57 @@
+-	//Clear all of our output framebuffer
+-	{
+-		glBindFramebuffer(GL_FRAMEBUFFER, m_presentFramebuffer);
+-
+-		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+-		glDisable(GL_SCISSOR_TEST);
+-		glClearColor(0, 0, 0, 0);
+-		glViewport(0, 0, m_presentationParams.windowWidth, m_presentationParams.windowHeight);
+-		glClear(GL_COLOR_BUFFER_BIT);
+-	}
+-
+-	auto presentationViewport = GetPresentationViewport();
+-	glViewport(presentationViewport.offsetX, presentationViewport.offsetY,
+-	           presentationViewport.width, presentationViewport.height);
+-
+-	if(framebuffer)
+-	{
+-		float u1 = static_cast<float>(dispLayer.width) / static_cast<float>(framebuffer->m_width);
+-		float v1 = static_cast<float>(dispLayer.height) / static_cast<float>(framebuffer->m_height);
+-
+-		glDisable(GL_BLEND);
+-		glDisable(GL_DEPTH_TEST);
+-
+-		glActiveTexture(GL_TEXTURE1);
+-		glBindTexture(GL_TEXTURE_2D, 0);
+-
+-		glActiveTexture(GL_TEXTURE0);
+-		glBindTexture(GL_TEXTURE_2D, framebuffer->m_texture);
 -		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 -		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 -		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 -		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-+		BindColorSampler(GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE);
-@@ -304,0 +307,15 @@
+-
+-		glUseProgram(*m_presentProgram);
+-
+-		assert(m_presentTextureUniform != -1);
+-		glUniform1i(m_presentTextureUniform, 0);
+-
+-		assert(m_presentTexCoordScaleUniform != -1);
+-		glUniform2f(m_presentTexCoordScaleUniform, u1, v1);
+-
+-		glBindBuffer(GL_ARRAY_BUFFER, m_presentVertexBuffer);
+-		glBindVertexArray(m_presentVertexArray);
+-
+-#ifdef _DEBUG
+-		m_presentProgram->Validate();
+-#endif
+-
+-		glDrawArrays(GL_TRIANGLES, 0, 3);
+-	}
+-
+-	CHECKGLERROR();
++	// In proxy mode WebKit may composite the default buffer between
++	// separately queued clear and draw calls. Submit one complete frame.
++	struct Present
++	{
++		GLuint output, texture, sampler, program, buffer, array;
++		GLint source, scale;
++		GLint x, y;
++		GLsizei width, height;
++		float u, v;
++
++		void Run() const
++		{
++			emscripten_glBindFramebuffer(GL_FRAMEBUFFER, output);
++			emscripten_glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++			emscripten_glDisable(GL_SCISSOR_TEST);
++			emscripten_glClearColor(0, 0, 0, 0);
++			emscripten_glClear(GL_COLOR_BUFFER_BIT);
++			if(!texture) return;
++			emscripten_glViewport(x, y, width, height);
++			emscripten_glDisable(GL_BLEND);
++			emscripten_glDisable(GL_DEPTH_TEST);
++			emscripten_glActiveTexture(GL_TEXTURE1);
++			emscripten_glBindTexture(GL_TEXTURE_2D, 0);
++			emscripten_glActiveTexture(GL_TEXTURE0);
++			emscripten_glBindTexture(GL_TEXTURE_2D, texture);
++			emscripten_glBindSampler(0, sampler);
++			emscripten_glUseProgram(program);
++			emscripten_glUniform1i(source, 0);
++			emscripten_glUniform2f(scale, u, v);
++			emscripten_glBindBuffer(GL_ARRAY_BUFFER, buffer);
++			emscripten_glBindVertexArray(array);
++			emscripten_glDrawArrays(GL_TRIANGLES, 0, 3);
++		}
++
++		static void Submit(int arg) { reinterpret_cast<const Present*>(arg)->Run(); }
++	};
++	const auto rect = GetPresentationViewport();
++	const Present frame{
++	    m_presentFramebuffer, framebuffer ? static_cast<GLuint>(framebuffer->m_texture) : 0U,
++	    m_samplers[3], *m_presentProgram, m_presentVertexBuffer, m_presentVertexArray,
++	    m_presentTextureUniform, m_presentTexCoordScaleUniform,
++	    static_cast<GLint>(rect.offsetX), static_cast<GLint>(rect.offsetY),
++	    static_cast<GLsizei>(rect.width), static_cast<GLsizei>(rect.height),
++	    framebuffer ? static_cast<float>(dispLayer.width) / framebuffer->m_width : 0.f,
++	    framebuffer ? static_cast<float>(dispLayer.height) / framebuffer->m_height : 0.f};
++	if(frame.texture) m_boundColorSampler = frame.sampler;
++	if(gsStatus.load(std::memory_order_relaxed) == 2)
++	{
++		frame.Run();
++	}
++	else
++	{
++		// Bound the proxy queue to one frame. Without this hand-off a
++		// fast producer can keep WebKit inside the GL queue indefinitely,
++		// starving input and animation frames. Only the GS worker waits.
++		emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_VI, &Present::Submit, reinterpret_cast<int>(&frame));
++	}
+@@ -304,0 +318,15 @@
 +	m_vertexParamsUploaded = false;
 +	m_fragmentParamsUploaded = false;
 +
@@ -581,7 +689,7 @@
 +	}
 +	m_boundColorSampler = 0;
 +	glBindSampler(1, m_samplers[0]); // Palette lookups always use nearest + clamp.
-@@ -1006,0 +1024,19 @@
+@@ -1006,0 +1035,19 @@
 +	// A scissor/test/mask update does not require reattaching depth, or
 +	// changing the projection. Still upload dirty pages on a new scissor.
 +	if(m_renderState.isValid && m_renderState.isFramebufferStateValid &&
@@ -601,7 +709,9 @@
 +		}
 +	}
 +
-@@ -1719,0 +1756,9 @@
+@@ -1041,0 +1089 @@
++	m_renderState.colorAttachment = m_multisampleEnabled ? 0U : static_cast<GLuint>(framebuffer->m_texture);
+@@ -1719,0 +1768,9 @@
 +void CGSH_OpenGL::BindColorSampler(GLint minFilter, GLint magFilter, GLint wrapS, GLint wrapT)
 +{
 +	const unsigned int index = (minFilter == GL_LINEAR ? 1 : 0) | (magFilter == GL_LINEAR ? 2 : 0) |
@@ -611,10 +721,10 @@
 +	glBindSampler(0, m_boundColorSampler);
 +}
 +
-@@ -1721,0 +1767,2 @@
+@@ -1721,0 +1779,2 @@
 +	// GS register changes can dirty both blocks without changing either
 +	// payload (e.g. switching between two textures with the same dimensions).
-@@ -1724,3 +1771,8 @@
+@@ -1724,3 +1783,8 @@
 -		glBindBuffer(GL_UNIFORM_BUFFER, m_vertexParamsBuffer);
 -		glBufferData(GL_UNIFORM_BUFFER, sizeof(VERTEXPARAMS), &m_vertexParams, GL_STREAM_DRAW);
 -		CHECKGLERROR();
@@ -626,7 +736,7 @@
 +			m_uploadedVertexParams = m_vertexParams;
 +			m_vertexParamsUploaded = true;
 +		}
-@@ -1732,3 +1784,8 @@
+@@ -1732,3 +1796,8 @@
 -		glBindBuffer(GL_UNIFORM_BUFFER, m_fragmentParamsBuffer);
 -		glBufferData(GL_UNIFORM_BUFFER, sizeof(FRAGMENTPARAMS), &m_fragmentParams, GL_STREAM_DRAW);
 -		CHECKGLERROR();
@@ -638,7 +748,7 @@
 +			m_uploadedFragmentParams = m_fragmentParams;
 +			m_fragmentParamsUploaded = true;
 +		}
-@@ -1738,46 +1794,0 @@
+@@ -1738,46 +1806,0 @@
 -	if((m_validGlState & GLSTATE_PROGRAM) == 0)
 -	{
 -		glUseProgram(m_renderState.shaderHandle);
@@ -685,7 +795,7 @@
 -		m_validGlState |= GLSTATE_DEPTHMASK;
 -	}
 -
-@@ -1786 +1797,9 @@
+@@ -1786 +1809,9 @@
 -		glActiveTexture(GL_TEXTURE0);
 +		// Leave unit 0 active for all uploads and framebuffer operations.
 +		if(!(m_validGlState & GLSTATE_PALETTE) || m_boundPalette != m_renderState.texture1Handle)
@@ -696,7 +806,7 @@
 +			glActiveTexture(GL_TEXTURE0);
 +			m_validGlState |= GLSTATE_PALETTE;
 +		}
-@@ -1790,16 +1809,3 @@
+@@ -1790,16 +1821,3 @@
 -			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, m_renderState.texture0MinFilter);
 -			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, m_renderState.texture0MagFilter);
 -			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, m_renderState.texture0WrapS);
@@ -716,9 +826,33 @@
 +			BindColorSampler(m_renderState.texture0MinFilter, m_renderState.texture0MagFilter,
 +			                 m_renderState.texture0WrapS, m_renderState.texture0WrapT);
 +		}
-@@ -1823 +1828,0 @@
+@@ -1812,0 +1831,23 @@
++	}
++
++	// The GS can sample the same surface it is writing (e.g. a fade).
++	// WebGL rejects such a draw. Snapshot the attachment into a reusable
++	// GPU texture before this batch, without a readback or a CPU round trip.
++	if(m_renderState.texture0Handle && m_renderState.texture0Handle == m_renderState.colorAttachment)
++	{
++		const uint32 width = m_renderState.viewportWidth * m_fbScale;
++		const uint32 height = m_renderState.viewportHeight * m_fbScale;
++		if(width != m_feedbackWidth || height != m_feedbackHeight)
++		{
++			m_feedbackTexture = Framework::OpenGl::CTexture::Create();
++			glBindTexture(GL_TEXTURE_2D, m_feedbackTexture);
++			glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width, height);
++			m_feedbackWidth = width;
++			m_feedbackHeight = height;
++		}
++		else
++		{
++			glBindTexture(GL_TEXTURE_2D, m_feedbackTexture);
++		}
++		glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
++		m_validGlState &= ~GLSTATE_TEXTURE;
+@@ -1823 +1863,0 @@
 -	glBufferData(GL_ARRAY_BUFFER, sizeof(PRIM_VERTEX) * m_vertexBuffer.size(), m_vertexBuffer.data(), GL_STREAM_DRAW);
-@@ -1846 +1851,82 @@
+@@ -1846 +1886,82 @@
 -	glDrawArrays(primitiveMode, 0, m_vertexBuffer.size());
 +	// On WebKit without worker WebGL, queue the draw and its dynamic state
 +	// together, on the same FIFO as Emscripten's other GL calls. The payload
@@ -802,27 +936,36 @@
 +	}
 +	m_validGlState |= GLSTATE_PROGRAM | GLSTATE_VIEWPORT | GLSTATE_SCISSOR |
 +	                  GLSTATE_BLEND | GLSTATE_DEPTHTEST | GLSTATE_COLORMASK | GLSTATE_DEPTHMASK;
-@@ -1912,0 +1999,3 @@
+@@ -1912,0 +2034,3 @@
 +	// The copy source replaces the previous primitive texture on unit 0.
 +	m_validGlState &= ~GLSTATE_TEXTURE;
 +	BindColorSampler(GL_NEAREST, GL_NEAREST, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE);
-@@ -2505,4 +2593,0 @@
+@@ -2505,4 +2628,0 @@
 -	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 -	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 -	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 -	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-@@ -2539,4 +2623,0 @@
+@@ -2539,4 +2658,0 @@
 -			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 -			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 -			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 -			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL.h
 +++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.h
-@@ -349,0 +350 @@
+@@ -133,0 +134 @@
++		GLuint colorAttachment;
+@@ -349,0 +351 @@
 +	void BindColorSampler(GLint, GLint, GLint, GLint);
-@@ -467,0 +469 @@
+@@ -425,0 +428,2 @@
++	Framework::OpenGl::CTexture m_feedbackTexture;
++	uint32 m_feedbackWidth = 0, m_feedbackHeight = 0;
+@@ -431,0 +436,3 @@
++	void CheckIndexedPages(const TEX0&, TextureCache::CTexture&);
++	std::unique_ptr<uint8[]> m_pageShadows;
++	uint64 m_shadowCursor = RAMSIZE;
+@@ -467,0 +475 @@
 +		GLSTATE_PALETTE = 0x1000,
-@@ -473,2 +475,9 @@
+@@ -473,2 +481,9 @@
 -	VERTEXPARAMS m_vertexParams;
 -	FRAGMENTPARAMS m_fragmentParams;
 +	VERTEXPARAMS m_vertexParams{};
@@ -836,52 +979,132 @@
 +	GLuint m_boundPalette = 0;
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL_Texture.cpp
 +++ b/Source/gs/GSH_OpenGL/GSH_OpenGL_Texture.cpp
-@@ -219,0 +220,3 @@
+@@ -2,0 +3,2 @@
++#include <new>
++#include <wasm_simd128.h>
+@@ -185,0 +188,70 @@
++// Repeated DMA transfers can dirty every sprite sheet even when the indices
++// are identical. Compare whole GS pages before unswizzling or crossing into
++// WebGL. CLUTs are still checked separately.
++static bool SamePage(const uint8* a, const uint8* b)
++{
++	static_assert(CGsPixelFormats::PAGESIZE % 64 == 0);
++	for(uint32 i = 0; i < CGsPixelFormats::PAGESIZE; i += 64)
++	{
++		auto d0 = wasm_v128_xor(wasm_v128_load(a + i), wasm_v128_load(b + i));
++		auto d1 = wasm_v128_xor(wasm_v128_load(a + i + 16), wasm_v128_load(b + i + 16));
++		auto d2 = wasm_v128_xor(wasm_v128_load(a + i + 32), wasm_v128_load(b + i + 32));
++		auto d3 = wasm_v128_xor(wasm_v128_load(a + i + 48), wasm_v128_load(b + i + 48));
++		if(wasm_v128_any_true(wasm_v128_or(wasm_v128_or(d0, d1), wasm_v128_or(d2, d3)))) return false;
++	}
++	return true;
++}
++
++void CGSH_OpenGL::CheckIndexedPages(const TEX0& tex0, TextureCache::CTexture& texture)
++{
++	if(tex0.nPsm != PSMT4 && tex0.nPsm != PSMT8) return;
++	auto& area = texture.m_cachedArea;
++	auto rect = area.GetAreaPageRect();
++	const auto base = tex0.GetBufPtr();
++	const auto size = area.GetSize();
++	// The memory walk must be contiguous, with an integral page stride.
++	// Leave unusual pitches, wrapped memory and tiny textures to Play!.
++	if(tex0.GetWidth() > TEX0_MAX_TEXTURE_SIZE || tex0.GetHeight() > TEX0_MAX_TEXTURE_SIZE ||
++	   (rect.height > 1 && (tex0.nBufWidth == 0 || (tex0.nBufWidth & 1))) ||
++	   (tex0.GetWidth() > rect.width * 128) || (tex0.GetWidth() < 16) || (tex0.GetHeight() < 16) ||
++	   (size > RAMSIZE / 8) || (base + size > RAMSIZE)) return;
++
++	// One bounded ring for all 256 textures. A monotone ticket expires as
++	// soon as any part of its range could have been overwritten.
++	const auto pageSize = CGsPixelFormats::PAGESIZE;
++	if(!texture.m_shadowStart || m_shadowCursor - texture.m_shadowStart > RAMSIZE)
++	{
++		for(uint32 i = 0; i < rect.width * rect.height; ++i)
++		{
++			if(!area.IsPageDirty(i)) return;
++		}
++		if(!m_pageShadows)
++		{
++			m_pageShadows.reset(new(std::nothrow) uint8[RAMSIZE]);
++			if(!m_pageShadows) return;
++		}
++		const auto remaining = RAMSIZE - (m_shadowCursor % RAMSIZE);
++		if(size > remaining) m_shadowCursor += remaining;
++		texture.m_shadowStart = m_shadowCursor;
++		m_shadowCursor += size;
++		std::memcpy(m_pageShadows.get() + texture.m_shadowStart % RAMSIZE, m_pRAM + base, size);
++		return;
++	}
++
++	auto shadow = m_pageShadows.get() + texture.m_shadowStart % RAMSIZE;
++	for(uint32 i = 0; i < rect.width * rect.height; ++i)
++	{
++		if(!area.IsPageDirty(i)) continue;
++		auto src = m_pRAM + base + i * pageSize;
++		auto dst = shadow + i * pageSize;
++		if(SamePage(src, dst))
++		{
++			area.ClearDirtyPages({i % rect.width, i / rect.width, 1, 1});
++		}
++		else
++		{
++			std::memcpy(dst, src, pageSize);
++		}
++	}
++}
++
+@@ -219,0 +292,5 @@
 +	auto& cachedArea = texture->m_cachedArea;
 +	if(!cachedArea.HasDirtyPages()) return texInfo;
++	CheckIndexedPages(tex0, *texture);
++	if(!cachedArea.HasDirtyPages()) return texInfo;
 +
-@@ -221 +223,0 @@
+@@ -221 +297,0 @@
 -	auto& cachedArea = texture->m_cachedArea;
-@@ -223 +224,0 @@
+@@ -223 +298,0 @@
 -	auto areaRect = cachedArea.GetAreaPageRect();
-@@ -725 +726 @@
+@@ -725 +800 @@
 -		auto palette = *paletteIterator;
 +		const auto& palette = *paletteIterator;
-@@ -730,2 +731 @@
+@@ -730,2 +805 @@
 -		m_paletteCache.erase(paletteIterator);
 -		m_paletteCache.push_front(palette);
 +		m_paletteCache.splice(m_paletteCache.begin(), m_paletteCache, paletteIterator);
-@@ -743 +743 @@
+@@ -743 +817 @@
 -		auto palette = *paletteIterator;
 +		const auto& palette = *paletteIterator;
-@@ -754,2 +754 @@
+@@ -754,2 +828 @@
 -		m_paletteCache.erase(paletteIterator);
 -		m_paletteCache.push_front(palette);
 +		m_paletteCache.splice(m_paletteCache.begin(), m_paletteCache, paletteIterator);
-@@ -764 +763,3 @@
+@@ -764 +837,3 @@
 -	auto texture = *m_paletteCache.rbegin();
 +	// Evicting a palette can unbind its texture on unit 1.
 +	m_validGlState &= ~GLSTATE_PALETTE;
 +	auto& texture = *m_paletteCache.rbegin();
-@@ -776,2 +777 @@
+@@ -776,2 +851 @@
 -	m_paletteCache.pop_back();
 -	m_paletteCache.push_front(texture);
 +	m_paletteCache.splice(m_paletteCache.begin(), m_paletteCache, --m_paletteCache.end());
-@@ -787,0 +788 @@
+@@ -787,0 +862 @@
 +	m_validGlState &= ~GLSTATE_PALETTE;
 --- a/Source/gs/GsTextureCache.h
 +++ b/Source/gs/GsTextureCache.h
-@@ -51 +51 @@
+@@ -18,0 +19 @@
++			m_shadowStart = 0;
+@@ -23,0 +25 @@
++		uint64 m_shadowStart = 0;
+@@ -51 +53 @@
 -			auto texture = *textureIterator;
 +			const auto& texture = *textureIterator;
-@@ -54,2 +54 @@
+@@ -54,2 +56 @@
 -			m_textureCache.erase(textureIterator);
 -			m_textureCache.push_front(texture);
 +			m_textureCache.splice(m_textureCache.begin(), m_textureCache, textureIterator);
-@@ -64 +63 @@
+@@ -64 +65 @@
 -		auto texture = *m_textureCache.rbegin();
 +		auto& texture = *m_textureCache.rbegin();
-@@ -82,2 +81 @@
+@@ -82,2 +83 @@
 -		m_textureCache.pop_back();
 -		m_textureCache.push_front(texture);
 +		m_textureCache.splice(m_textureCache.begin(), m_textureCache, --m_textureCache.end());
@@ -958,7 +1181,7 @@
 +extern std::atomic<uint32> webWorkMicros, webFrameCount, webOverBudget, webEeCycles, webGroupedCycles;
 @@ -20 +22 @@
 -	printf("Play! c15873b5 - Web Arcade GS 1\r\n");
-+	printf("Play! c15873b5 - Web Arcade iOS 2\r\n");
++	printf("Play! c15873b5 - Web Arcade iOS 3\r\n");
 @@ -137,0 +140,8 @@
 +int getWebGroups() { return webActiveGroups.load(std::memory_order_relaxed); }
 +// Only polled at the boundaries of the optional three-second FPS window.

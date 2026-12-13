@@ -14,13 +14,17 @@ const gs={base:new URL('./play-gs/',import.meta.url),version:'c15873b5-gs1',asse
  'Play.js':[205102,'c47a0406b90b0370c598f2856daa3672408791a45c9a206503510263ea7ef5dd'],
  'Play.wasm':[2243775,'7df7922f38d751a31364a053b1d0c2741e8631ca4c3bf92d78f5e8fb253f31b3']
 }};
-const ios={base:new URL('./play-ios/',import.meta.url),version:'c15873b5-ios2',assets:{
+const ios={base:new URL('./play-ios/',import.meta.url),version:'c15873b5-ios3',assets:{
+ 'Play.js':[205335,'8eb7feebbf48bad5c0e962626dcfdd45ec8c8e18ccd2fe505d763b741d7f2ea4'],
+ 'Play.wasm':[2265924,'2fe9c80e0fc56922142dc2e0fd5393c15ed2dff3f0522147f4d7e8aa48fcd3f4']
+}};
+// An app update can arrive before the first online launch of this core.
+// In that case reuse only a complete, verified pair from an older cache.
+const previousIOS={base:new URL('./play-ios/',import.meta.url),version:'c15873b5-ios2',assets:{
  'Play.js':[205492,'50f55568f14f23e8251e5b3f68992b3cdea9a9639d180eeab165f235c5aea0e5'],
  'Play.wasm':[2264796,'39619df3635db41033cec31f7b96758374d927fec2eca1e6c56e96c42092cbab']
 }};
-// An app update can arrive before the first online launch of this core.
-// In that case reuse only a complete, verified pair from the prior cache.
-const previousIOS={base:new URL('./play-ios/',import.meta.url),version:'c15873b5-ios1',assets:{
+const legacyIOS={base:new URL('./play-ios/',import.meta.url),version:'c15873b5-ios1',assets:{
  'Play.js':[205492,'034ca48f4ddc3ab8ab9a2f21221a0c55b7ab72a64489ad2e1df4c467ef3c62bb'],
  'Play.wasm':[2258350,'48d526ba6c51fb4172794e44ac7045895e448bcb1f9df9d8b1237d2f82ba9409']
 }};
@@ -228,11 +232,16 @@ export class PlayEngine {
   const glError=build===ios?'iOS 图形输出失败，请切回「并行优化」':'PS2 图形输出失败，请切回「移动优化」';
   const assets=(version,cachedOnly=false)=>Promise.all(
    ['Play.js','Play.wasm'].map(name=>readAsset(version,name,signal,cachedOnly)));
+  this.previousIOS=false;
   const [js,wasmBinary]=await assets(build).catch(async error=>{
    if(build!==ios||signal.aborted)throw error;
-   const previous=await assets(previousIOS,true);
-   if(!previous.every(Boolean))throw error;
-   return previous;
+   for(const version of [previousIOS,legacyIOS]){
+    const previous=await assets(version,true);
+    if(!previous.every(Boolean))continue;
+    this.previousIOS=true;
+    return previous;
+   }
+   throw error;
   });
   signal.throwIfAborted();
   const frame=this.frame=document.createElement('iframe');

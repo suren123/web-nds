@@ -4,7 +4,7 @@ from struct import pack, pack_into, unpack_from
 from probe import build_elf
 
 
-def build_graphics_elf(rows=8) -> bytearray:
+def build_graphics_elf(rows=8, feedback=False) -> bytearray:
     """Draw 16 shaded octagons per row per vertical blank over the probe's moving color.
 
     Each tile has a different scissor rectangle, alternating opaque and blended
@@ -48,6 +48,56 @@ def build_graphics_elf(rows=8) -> bytearray:
                 vertex(cx, cy, 0xF00000, 0x60FFF5D0)
                 vertex(cx + x, cy + y, 0xA00000, edge)
                 vertex(cx + nx, cy + ny, 0xA00000, edge)
+
+    if feedback:
+        # Copy part of a pink sprite within one PSMCT32 framebuffer. Sampling
+        # the active color attachment directly makes WebGL discard this draw.
+        register(0x40, (639 << 16) | (447 << 48))
+        register(0, 6)
+        register(1, 0x80CE22F4)
+        register(5, 0)
+        register(5, (32 << 4) | (32 << 20))
+        register(6, (10 << 14) | (10 << 26) | (9 << 30) | (1 << 34) | (1 << 35))
+        register(0, 0x116)
+        register(3, (2 << 4) | (2 << 20))
+        register(5, (140 << 4) | (64 << 20))
+        register(3, (30 << 4) | (30 << 20))
+        register(5, (168 << 4) | (92 << 20))
+
+        # Upload two PSMT8 pages sharing a 32-bit palette. Redraw after
+        # changing only the right page, then change only the palette.
+        def transfer(base, stride, psm, w, h, pixels):
+            register(0x50, (base << 32) | (stride << 48) | (psm << 56))
+            register(0x51, 0)
+            register(0x52, w | (h << 32))
+            register(0x53, 0)
+            for offset in range(0, len(pixels), 8):
+                register(0x54, unpack_from('<Q', pixels, offset)[0])
+
+        def palette(first):
+            colors = [0, first, 0x80EF7022, 0x803855EC] + [0] * 252
+            transfer(0x3800, 1, 0, 16, 16, pack('<256I', *colors))
+
+        def indices(right):
+            row = bytes([1] * 128 + [right] * 128)
+            transfer(0x3000, 4, 0x13, 256, 64, row * 64)
+
+        def sample(y):
+            register(6, 0x3000 | (4 << 14) | (0x13 << 20) | (8 << 26) | (6 << 30) |
+                     (1 << 34) | (1 << 35) | (0x3800 << 37) | (1 << 61))
+            register(0, 0x116)
+            register(3, 0)
+            register(5, (200 << 4) | (y << 20))
+            register(3, (256 << 4) | (64 << 20))
+            register(5, (264 << 4) | ((y + 24) << 20))
+
+        palette(0x8030DF41)
+        indices(2)
+        sample(64)
+        indices(3)
+        sample(96)
+        palette(0x803FBEF2)
+        sample(128)
 
     qwc = len(packet) // 16
     assert qwc < 0x8000
