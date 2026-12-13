@@ -285,6 +285,7 @@ dialog::backdrop { background: #060610bd; }
 .pause-content, .rotate-content { padding: 16px; }
 .pause-content h2 { margin-bottom: 12px; overflow-wrap: anywhere; }
 .pause-content .notice:not(:empty) { margin-bottom: 10px; }
+#ps2Rates { white-space: pre-line; font-variant-numeric: tabular-nums; }
 .pause-content .action-stack { margin-top: 10px; background: #151520; }
 .rotate-content { display: grid; justify-items: center; gap: 14px; text-align: center; }
 .rotate-content svg { width: 36px; height: 36px; color: var(--accent); }

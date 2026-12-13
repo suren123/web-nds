@@ -179,6 +179,11 @@ const otherPS2 = await importGame(content(program,'elf'),nds);
 assert.equal((await getGame(otherPS2.id)).ps2Mode,undefined);
 await removeGameROM(ps2.id);
 assert.equal((await importGame(content(iso,'iso'),nds)).ps2Mode,'mobile');
+for(const mode of ['gs','gs75']){
+ await putPS2Mode(ps2.id,mode);
+ assert.equal((await getGame(ps2.id)).ps2Mode,mode);
+ assert.equal((await getGame(otherPS2.id)).ps2Mode,undefined);
+}
 await putPS2Mode(ps2.id,'standard');
 assert.equal((await getGame(ps2.id)).ps2Mode,'standard');
 index.setUint32(16*sector+166,0xffffffff,true);

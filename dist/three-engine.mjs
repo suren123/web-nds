@@ -1,5 +1,5 @@
-import {getThreeAssets,isThreeSave} from './three-assets.mjs?v=0.0.1-pwa26';
-import {inputMap} from './systems.mjs?v=0.0.1-pwa26';
+import {getThreeAssets,isThreeSave} from './three-assets.mjs?v=0.0.1-pwa27';
+import {inputMap} from './systems.mjs?v=0.0.1-pwa27';
 export {isThreeSave};
 
 // Indices (32-bit words) of GAEMBOY's 360-byte SharedState, checked by worker.
@@ -79,7 +79,7 @@ export class ThreeEngine{
   const source=this.source=Object.assign(surface(400),{height:480});
   let canvas;
   try{canvas=source.transferControlToOffscreen?.();}catch{/* Software renderer. */}
-  const worker=this.worker=new Worker(new URL('./three-worker.mjs?v=0.0.1-pwa26',import.meta.url),{type:'module'});
+  const worker=this.worker=new Worker(new URL('./three-worker.mjs?v=0.0.1-pwa27',import.meta.url),{type:'module'});
   await new Promise((resolve,reject)=>{
    const fail=message=>{
     if(signal.aborted)return;

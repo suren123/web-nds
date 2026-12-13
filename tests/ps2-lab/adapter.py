@@ -13,6 +13,7 @@ from threading import Thread
 
 from PIL import Image
 from playwright.sync_api import sync_playwright
+from graphics import build_graphics_elf
 from probe import build_elf, WORKER
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -90,6 +91,7 @@ def prepare(folder):
     (folder / 'index.html').write_text(PAGE)
     shutil.copy(ROOT / 'dist/play-engine.mjs', folder)
     shutil.copytree(ROOT / 'dist/play-mobile', folder / 'play-mobile')
+    shutil.copytree(ROOT / 'dist/play-gs', folder / 'play-gs')
     if 'PLAY_ASSET_DIR' in os.environ:
         shutil.copytree(os.environ['PLAY_ASSET_DIR'], folder / 'play')
     else:
@@ -100,7 +102,16 @@ def prepare(folder):
 def check_frames(page, ext, mode='standard'):
     page.evaluate('args=>boot(...args)', [ext, mode])
     page.wait_for_function("engine.module.getFrames()>3", timeout=15000)
-    if mode != 'standard':
+    graphics = mode in ('gs', 'gs75')
+    if graphics:
+        # With worker rendering the visible canvas is a bitmap sink. Asking it
+        # for a WebGL context would test the wrong surface.
+        page.wait_for_function("engine.framesReceived>2", timeout=15000)
+        status = page.evaluate("engine.module.getGsStatus()")
+        assert status in (1, 2) and page.evaluate("!!engine.output") == (status == 2)
+        assert page.evaluate("engine.canvas.width===640 && engine.canvas.height===480")
+        print(mode, "graphics path:", "worker" if status == 2 else "main thread")
+    elif mode != 'standard':
         assert page.evaluate("""()=>{
             const gl=engine.canvas.getContext('webgl2'), attrs=gl.getContextAttributes();
             return gl.drawingBufferWidth===640 && gl.drawingBufferHeight===480 &&
@@ -111,6 +122,10 @@ def check_frames(page, ext, mode='standard'):
         frame = Image.open(BytesIO(page.screenshot()))
         rgb = frame.getpixel((320, 240))
         if rgb[2] == 126:
+            if graphics:
+                # The center gutter changes color. Also require a shaded tile
+                # so a plain background cannot accidentally pass this test.
+                assert frame.getpixel((20, 44))[2] > 200
             colors.append(rgb)
         if len(set(colors)) >= 2:
             break
@@ -119,35 +134,53 @@ def check_frames(page, ext, mode='standard'):
     assert len(set(colors)) >= 2, "Expected two distinct frames"
 
 
-def benchmark(page, folder, seconds):
+def check_pause(page):
+    page.evaluate("engine.pause()")
+    page.wait_for_timeout(200)
+    counters = '[engine.module.getFrames(), engine.framesReceived]'
+    paused = page.evaluate(counters)
+    page.wait_for_timeout(400)
+    assert paused == page.evaluate(counters), "PS2 advanced while paused"
+    page.evaluate("engine.resume()")
+    page.wait_for_function("""([gs,shown])=>engine.module.getFrames()>gs+2 &&
+        (!engine.useGS || engine.framesReceived>shown+1)""", arg=paused, timeout=15000)
+
+
+def benchmark(page, folder, seconds, graphics=False):
     # Exercise both direct memory access and the path through a Wasm helper.
     # This synthetic loop does not measure any particular commercial game.
-    for stress in [False, True]:
-        data = bytearray(build_elf())
-        if stress:
+    for workload in (['graphics'] if graphics else ['base', 'LWL']):
+        data = build_graphics_elf() if graphics else build_elf()
+        if workload == 'LWL':
             # Fill the delay slot of the loop with LWL $13,3($10).
             offset = data.index(pack('<II', 0x1580FFFE, 0))
             pack_into('<I', data, offset + 4, 0x894D0003)
         (folder / 'lab.iso').write_bytes(build_iso(data))
-        for mode in ['standard', 'mobile', 'ee75', 'ee75', 'mobile', 'standard']:
+        modes = ['standard', 'mobile', 'ee75', 'gs', 'gs75']
+        for mode in modes + modes[::-1]:
             page.reload()
             page.wait_for_function('window.files?.iso?.size>1024')
             page.evaluate("mode=>boot('iso',mode)", mode)
             page.wait_for_timeout(1800)
             rates = page.evaluate("""ms=>new Promise(resolve=>{
+                engine.presentFrame();
                 const start=performance.now(), first=engine.module.getFrames();
-                let previous=first,changes=0;
+                let previous=engine.framesReceived,changes=0,callbacks=0;
                 function sample(){
-                    const now=performance.now(), ticks=engine.module.getFrames();
-                    if(ticks!==previous)changes++;
-                    previous=ticks;
+                    const now=performance.now();
+                    engine.presentFrame();
+                    callbacks++;
+                    if(engine.framesReceived!==previous)changes++;
+                    previous=engine.framesReceived;
                     if(now-start<ms)return requestAnimationFrame(sample);
                     const scale=1000/(now-start);
-                    resolve({gs:(ticks-first)*scale,observed:changes*scale});
+                    resolve({gs:(engine.module.getFrames()-first)*scale,observed:changes*scale,
+                             raf:callbacks*scale,worker:!!engine.output,stats:engine.rates});
                 }
                 requestAnimationFrame(sample);
             })""", seconds * 1000)
-            print('LWL' if stress else 'base', mode, rates, flush=True)
+            print(workload, mode, rates, flush=True)
+            assert rates['gs'] > 0 and rates['observed'] > 0
             assert not page.evaluate('errors')
             page.evaluate('engine.stop()')
     (folder / 'lab.iso').write_bytes(build_iso(build_elf()))
@@ -171,8 +204,9 @@ def exercise(context, url, folder):
     # the load event. Finish it before the next benchmark navigation.
     page.wait_for_function('window.files?.iso?.size>1024')
     assert page.evaluate("crossOriginIsolated && typeof SharedArrayBuffer==='function'")
-    if seconds := int(os.environ.get('BENCHMARK_SECONDS', '0')):
-        benchmark(page, folder, seconds)
+    graphics = os.environ.get('BENCHMARK_GRAPHICS') == '1'
+    if seconds := int(os.environ.get('BENCHMARK_SECONDS', '5' if graphics else '0')):
+        benchmark(page, folder, seconds, graphics)
     check_frames(page, 'elf')
     pressed = page.evaluate("""()=>{
         const keys = [];
@@ -184,13 +218,7 @@ def exercise(context, url, folder):
     }""")
     assert pressed == ['KeyX', 'KeyZ', 'Key3', 'KeyF', '-KeyX', '-KeyZ', '-Key3', '-KeyF'], pressed
     assert page.evaluate('engine.setMuted(true);engine.gain.gain.value') == 0
-    page.evaluate("engine.pause()")
-    page.wait_for_timeout(200)
-    paused = page.evaluate('engine.module.getFrames()')
-    page.wait_for_timeout(400)
-    assert paused == page.evaluate('engine.module.getFrames()')
-    page.evaluate('engine.resume()')
-    page.wait_for_function('n=>engine.module.getFrames()>n+2', arg=paused)
+    check_pause(page)
     assert page.evaluate('engine.setMuted(false);engine.gain.gain.value') == 1
     # Inject bytes into the real Play! virtual memory cards. Check both slots,
     # truncation and malicious paths before restarting from the exported backup.
@@ -225,6 +253,33 @@ def exercise(context, url, folder):
         page.evaluate('engine.stop()')
         if mode == 'mobile':
             shutil.rmtree(folder / 'play-mobile')
+    # Keep window.saved and the same origin. Exercise GS with a more demanding
+    # scene, persist a change, then boot GS75 with all core files unavailable.
+    (folder / 'graphics.iso').write_bytes(build_iso(build_graphics_elf()))
+    page.evaluate("""async ()=>{
+        const response=await fetch('graphics.iso');
+        files.iso=new File([await response.blob()],'graphics.iso');
+    }""")
+    check_frames(page, 'iso', 'gs')
+    assert page.evaluate('async ()=>(await engine.readSave()).join()===saved.join()')
+    page.evaluate("engine.pause(); engine.resume(); engine.pause(); engine.resume()")
+    check_pause(page)
+    assert page.evaluate("""async ()=>{
+        engine.module.FS.writeFile(vfs+'mc0/AB/data',new Uint8Array([4,5,6]));
+        engine.pause();
+        await engine.save();
+        return !engine.module.webTransitionPending() && validatePlaySave(saved);
+    }""")
+    page.evaluate('engine.stop()')
+    shutil.rmtree(folder / 'play-gs')
+    check_frames(page, 'iso', 'gs75')
+    assert page.evaluate("""async ()=>{
+        const fs=engine.module.FS;
+        return fs.readFile(vfs+'mc0/AB/data').join()==='4,5,6'
+            && fs.stat(vfs+'mc1/zero').size===0
+            && (await engine.readSave()).join()===saved.join();
+    }""")
+    page.evaluate('engine.stop()')
     assert not page.evaluate('errors') and not errors, errors
     print("Play! input, mute, pause, resume, card roundtrip and offline restart passed")
 

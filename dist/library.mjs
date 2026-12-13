@@ -1,9 +1,9 @@
-import {isPSPSave} from './psp-save.mjs?v=0.0.1-pwa26';
-import {isThreeSave} from './three-assets.mjs?v=0.0.1-pwa26';
-import {validatePlaySave} from './play-engine.mjs?v=0.0.1-pwa26';
-import {dbEntries, dbGet, dbMutate, dbPut, legacyRomIdentity, romIdentity} from './storage.mjs?v=0.0.1-pwa26';
-import {defaultLayout, validState} from './layout.mjs?v=0.0.1-pwa26';
-import {SYSTEMS} from './systems.mjs?v=0.0.1-pwa26';
+import {isPSPSave} from './psp-save.mjs?v=0.0.1-pwa27';
+import {isThreeSave} from './three-assets.mjs?v=0.0.1-pwa27';
+import {validatePlaySave} from './play-engine.mjs?v=0.0.1-pwa27';
+import {dbEntries, dbGet, dbMutate, dbPut, legacyRomIdentity, romIdentity} from './storage.mjs?v=0.0.1-pwa27';
+import {defaultLayout, validState} from './layout.mjs?v=0.0.1-pwa27';
+import {SYSTEMS} from './systems.mjs?v=0.0.1-pwa27';
 
 const extraSystems = Object.keys(SYSTEMS).filter(system => system !== 'nds').join('|');
 export const GAME_ID = new RegExp('^(?:(' + extraSystems + ')-)?sha256-[a-f0-9]{64}-[0-9]+$');
@@ -145,7 +145,7 @@ export function putGameRenderScale(id, renderScale) {
 }
 
 export function putPS2Mode(id, ps2Mode) {
- if (systemForId(id) !== 'ps2' || !['standard', 'mobile', 'ee75'].includes(ps2Mode)) {
+ if (systemForId(id) !== 'ps2' || !['standard', 'mobile', 'ee75', 'gs', 'gs75'].includes(ps2Mode)) {
   throw Error('PS2 运行模式无效');
  }
  return updateGameOptions(id, {ps2Mode});

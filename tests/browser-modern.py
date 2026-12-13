@@ -119,6 +119,10 @@ def exercise(context, base, folder, served):
         expect(loc('#ps2Hint')).to_be_visible()
         loc('#ps2Mode').select_option('mobile')
         expect(loc('#ps2Hint')).to_be_hidden()
+        loc('#ps2Mode').select_option('gs75')
+        expect(loc('#ps2Hint')).to_be_visible()
+        loc('#ps2Mode').select_option('gs')
+        expect(loc('#ps2Hint')).to_be_hidden()
         expect(loc('#playGame')).to_be_enabled()
         with page.expect_navigation(timeout=65000) as nav:
             click('playGame')
@@ -127,7 +131,7 @@ def exercise(context, base, folder, served):
         running()
         expect(loc('.core-video')).to_have_count(1)
         assert page.frame_locator('.core-video').locator('canvas').evaluate(
-            "el=>!el.getContext('webgl2').getContextAttributes().antialias")
+            "el=>el.width===640&&el.height===480&&!el.getContext('webgl2')?.getContextAttributes().antialias")
         colors = set()
         for _ in range(10):
             rgb = Image.open(io.BytesIO(page.screenshot())).convert('RGB').getpixel((437, 200))
@@ -140,6 +144,7 @@ def exercise(context, base, folder, served):
         page.wait_for_timeout(3400)
         click('exitFocus')
         expect(loc('#ps2Rates')).to_contain_text('帧/秒')
+        expect(loc('#ps2Rates')).to_contain_text('渲染 · 图形等待')
         print('PS2', loc('#ps2Rates').inner_text())
         click('resumeGame')
         running()
@@ -152,7 +157,7 @@ def exercise(context, base, folder, served):
         expect(loc('#saveSnapshot')).to_be_hidden()
         back()
         loc('.game-card').click()
-        expect(loc('#ps2Mode')).to_have_value('mobile')
+        expect(loc('#ps2Mode')).to_have_value('gs')
         loc('#ps2Mode').select_option('standard')
         expect(loc('#homeBack')).to_be_enabled()
         click('homeBack')

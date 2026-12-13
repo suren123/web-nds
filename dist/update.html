@@ -8,7 +8,7 @@
  <meta name="apple-mobile-web-app-title" content="Web Arcade">
  <title>Web Arcade</title>
  <meta name="description" content="支持多平台游戏、独立触控布局和本地存档的网页模拟器。">
- <link rel="stylesheet" href="style.css?v=0.0.1-pwa26">
+ <link rel="stylesheet" href="style.css?v=0.0.1-pwa27">
  <link rel="manifest" href="manifest.webmanifest">
  <link rel="icon" href="icon-192.png">
  <link rel="apple-touch-icon" href="icon-192.png">
@@ -78,10 +78,16 @@
      <select id="detailRenderScale"><option value="1">原生 (1×)</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
     </label>
     <label id="ps2ModeRow" class="switch-row render-scale-row" hidden><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19a10 10 0 1 1 16 0ZM12 14l5-6M5 13h1m12 0h1M12 6v1"/></svg>运行模式
-     <select id="ps2Mode" aria-describedby="ps2Hint"><option value="standard">原版</option><option value="mobile">移动优化</option><option value="ee75">移动优化 · EE 75%</option></select>
+     <select id="ps2Mode" aria-describedby="ps2Hint">
+      <option value="standard">原版</option>
+      <option value="mobile">移动优化</option>
+      <option value="ee75">移动优化 · EE 75%</option>
+      <option value="gs">并行优化</option>
+      <option value="gs75">并行优化 · EE 75%</option>
+     </select>
     </label>
    </div>
-   <p id="ps2Hint" class="notice" hidden>降低模拟的 PS2 主频可能影响游戏速度或兼容性。遇到异常请切回「移动优化」。</p>
+   <p id="ps2Hint" class="notice" hidden>EE 75% 会把模拟的 PS2 主处理器频率降低四分之一。若动作变慢或声音异常，请选同名的正常频率模式。</p>
    <button id="forgetROM" class="secondary-button detail-remove" type="button">移除游戏</button>
   </div>
  </main>
@@ -147,7 +153,7 @@
    </details>
    <details class="data-details">
     <summary>关于 Web Arcade</summary>
-    <p>Web Arcade 0.0.1 · pwa26</p>
+    <p>Web Arcade 0.0.1 · pwa27</p>
     <p><a href="https://github.com/EmulatorJS/EmulatorJS/tree/v4.2.3" target="_blank" rel="noopener noreferrer">EmulatorJS 4.2.3 · GPLv3</a></p>
     <p><a href="core/NOTICE.html" target="_blank" rel="noopener">内核来源与开源许可</a></p>
     <p><a href="consoles/CREDITS.html" target="_blank" rel="noopener">主机照片来源</a></p>
@@ -272,6 +278,6 @@
   </div>
  </dialog>
  <div id="toast" role="status"></div>
- <script type="module" src="app.mjs?v=0.0.1-pwa26"></script>
+ <script type="module" src="app.mjs?v=0.0.1-pwa27"></script>
 </body>
 </html>

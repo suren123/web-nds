@@ -10,6 +10,10 @@ const mobile={base:new URL('./play-mobile/',import.meta.url),version:'c15873b5-m
  'Play.js':[206290,'9a92dcab61e8ab0a9d8868aa42d73b364ff6e9f2a32d0f7dee9b326469a6c394'],
  'Play.wasm':[2241291,'f5a73f05004c27200e8096bb2c885bbe1f015ce0af6c5f283acaf9d32c7ba4f6']
 }};
+const gs={base:new URL('./play-gs/',import.meta.url),version:'c15873b5-gs1',assets:{
+ 'Play.js':[205102,'c47a0406b90b0370c598f2856daa3672408791a45c9a206503510263ea7ef5dd'],
+ 'Play.wasm':[2243775,'7df7922f38d751a31364a053b1d0c2741e8631ca4c3bf92d78f5e8fb253f31b3']
+}};
 async function readAsset({base,version,assets},name,signal){
  const cacheName='web-nds-play:'+base.pathname+':'+version;
  const [size,hash]=assets[name],url=new URL(name,base);
@@ -198,7 +202,8 @@ export class PlayEngine {
   if(!this.audio)this.sound();
   this.onStatus?.('正在载入 Play! 内核…');
   const mode=this.context.ps2Mode;
-  const build=mode==='mobile'||mode==='ee75'?mobile:standard;
+  const build=mode==='gs'||mode==='gs75'?gs:mode==='mobile'||mode==='ee75'?mobile:standard;
+  const glError='PS2 图形输出失败，请切回「移动优化」';
   const [js,wasmBinary]=await Promise.all(['Play.js','Play.wasm'].map(name=>readAsset(build,name,signal)));
   signal.throwIfAborted();
   const frame=this.frame=document.createElement('iframe');
@@ -214,6 +219,7 @@ export class PlayEngine {
   canvas.height=480;
   canvas.style.cssText='display:block;width:100vw;height:100vh';
   doc.body.append(canvas);
+  this.useGS=build===gs;
   const fail=message=>{
    if(signal.aborted)return;
    if(!this.loaded){this.controller.abort(Error(message));return;}
@@ -224,12 +230,18 @@ export class PlayEngine {
   const fatal=()=>fail('Play! 已停止，请检查设备和游戏兼容性');
   win.addEventListener('error',fatal);
   win.addEventListener('unhandledrejection',fatal);
-  canvas.addEventListener('webglcontextlost',fatal);
+  const graphicsError=()=>{
+   // A lost surface leaves the VM file system intact. Capture the card before
+   // tearing down its realm, but never trust memory after a generic Wasm trap.
+   if(this.loaded&&!signal.aborted)this.save({immediate:true}).catch(()=>this.onError?.('记忆卡保存失败，请尝试导出存档'));
+   fail(glError);
+  };
+  canvas.addEventListener('webglcontextlost',this.useGS?graphicsError:fatal);
   if(this.audio){
    const primed=this.audio;
    win.AudioContext=function(){return primed;};
   }
-  this.setupThreads(win,fatal);
+  this.setupThreads(win,fatal,graphicsError);
   // Both the ESM import and all pthreads execute the very same verified bytes.
   const url=this.scriptURL=URL.createObjectURL(new Blob([js],{type:'text/javascript'}));
   const loader=URL.createObjectURL(new Blob(['import Play from '+JSON.stringify(url)+';window.Play=Play;'],{type:'text/javascript'}));
@@ -252,7 +264,19 @@ export class PlayEngine {
   this.module=vm;
   vm.FS.mkdir('/work');
   vm.discImageDevice=discDevice(vm,file,signal,fail);
-  if(build===mobile)vm.ccall('initVm',null,['number'],[mode==='ee75'?75:100]);
+  if(build===gs){
+   vm.onPlayPresent=()=>{if(!signal.aborted)this.framesReceived++;};
+   vm.ccall('initVm',null,['number'],[mode==='gs75'?75:100]);
+   while(!vm.getGsStatus()){
+    await new Promise(resolve=>setTimeout(resolve,16));
+    signal.throwIfAborted();
+   }
+   if(vm.getGsStatus()<0)throw Error(glError);
+   if(vm.getGsStatus()===2){
+    this.output=canvas.getContext('bitmaprenderer')||canvas.getContext('2d',{alpha:false});
+    if(!this.output)throw Error(glError);
+   }
+  }else if(build===mobile)vm.ccall('initVm',null,['number'],[mode==='ee75'?75:100]);
   else vm.ccall('initVm',null,[],[]);
   if(save?.length){
    for(const [name,data] of parseCard(save)){
@@ -272,11 +296,11 @@ export class PlayEngine {
    signal.throwIfAborted();
   }
  }
- // This particular Play! build runs the CPU in pthreads, independent of
- // pauseMainLoop(). Gate Emscripten's synchronous requests for the UI thread
- // inside this disposable realm only. Never block the browser's event loop.
- setupThreads(win,fatal){
-  const engine=this,wait=win.Atomics.waitAsync;
+ // Only the older builds need the UI gate. The GS build can pause the VM
+ // directly even if the worker has no synchronous requests to the UI thread.
+ setupThreads(win,fatal,graphicsError){
+  const engine=this,wait=!this.useGS&&win.Atomics.waitAsync;
+  const signal=this.controller.signal;
   if(wait)win.Atomics.waitAsync=(...args)=>{
    const result=wait(...args);
    if(result.async)result.value=result.value.then(value=>engine.gate?.then(()=>value)??value);
@@ -287,8 +311,25 @@ export class PlayEngine {
     super(...args);
     engine.workers.add(this);
     this.addEventListener('error',fatal);
+    if(engine.useGS)this.addEventListener('messageerror',graphicsError);
     // Older browsers use postMessage instead of Atomics.waitAsync.
     this.addEventListener('message',event=>{
+     if(event.data?.cmd==='playFrame'||event.data?.cmd==='playFrameError'){
+      event.stopImmediatePropagation();
+      const image=event.data.image;
+      if(signal.aborted){image?.close();return;}
+      if(!image){graphicsError();return;}
+      try{
+       if(engine.output.transferFromImageBitmap)engine.output.transferFromImageBitmap(image);
+       else engine.output.drawImage(image,0,0);
+       engine.framesReceived++;
+      }catch{graphicsError();}
+      finally{
+       try{image.close();}
+       finally{if(!signal.aborted)engine.module?.releaseFrame();}
+      }
+      return;
+     }
      if(event.data?.cmd==='checkMailbox'&&engine.gate){
       event.stopImmediatePropagation();
       engine.gate.then(()=>this.onmessage?.(event));
@@ -308,14 +349,25 @@ export class PlayEngine {
  presentFrame(){
   if(!this.running)return;
   const sequence=this.module.getFrames(),now=performance.now();
-  const sample=this.sampleWindow??={time:now,sequence,changes:0};
-  if(sequence!==this.framesReceived&&now>sample.time)sample.changes++;
-  this.framesReceived=sequence;
+  if(!this.useGS)this.framesReceived=sequence;
+  const sample=this.sampleWindow??=this.newSample(now,sequence);
+  if(this.framesReceived!==sample.last)sample.changes++;
+  sample.last=this.framesReceived;
   const elapsed=now-sample.time;
   if(elapsed>=3000){
-   this.rates={core:Math.round((sequence-sample.sequence)*1000/elapsed),visible:Math.round(sample.changes*1000/elapsed)};
-   this.sampleWindow={time:now,sequence,changes:0};
+   const ticks=(sequence-sample.sequence)>>>0,next=this.newSample(now,sequence);
+   this.rates={core:Math.round(ticks*1000/elapsed),visible:Math.round(sample.changes*1000/elapsed)};
+   if(this.useGS){
+    this.rates.worker=!!this.output;
+    this.rates.wait=Math.min(100,Math.round(((next.wait-sample.wait)>>>0)/(10*elapsed)));
+    this.rates.draws=ticks>0?Math.round(((next.draws-sample.draws)>>>0)/ticks):0;
+   }
+   this.sampleWindow=next;
   }
+ }
+ newSample(time,sequence){
+  return {time,sequence,changes:0,last:this.framesReceived,
+   wait:this.module.getGsWaitMicros?.(),draws:this.module.getDrawCalls?.()};
  }
  setInput(active,touch,axes){
   if(!this.loaded)return;
@@ -338,6 +390,7 @@ export class PlayEngine {
   this.sampleWindow=this.rates=null;
   this.running=true;
   this.sound();
+  if(this.useGS)this.module.setWebPaused(false);
   this.releaseGate?.();
   this.releaseGate=this.gate=null;
   this.autoSave=setInterval(()=>{
@@ -347,18 +400,30 @@ export class PlayEngine {
  pause({persist=false}={}){
   if(!this.loaded)return;
   this.setInput(new Set());
-  if(!this.gate)this.gate=new Promise(resolve=>this.releaseGate=resolve);
+  if(this.useGS)this.module.setWebPaused(true);
+  else if(!this.gate)this.gate=new Promise(resolve=>this.releaseGate=resolve);
   this.running=false;
   clearInterval(this.autoSave);
   this.audio?.suspend().catch(()=>{});
-  if(persist)return this.save();
+  // pagehide can freeze the VM and timers immediately.
+  if(persist)return this.save({immediate:true});
  }
  async readSave(){
   if(this.loaded)this.lastSave=packCard(this.module.FS,this.lastSave);
   return this.lastSave.slice();
  }
- async save(){
+ async save({immediate=false}={}){
   if(!this.loaded)return;
+  if(this.useGS&&!this.running&&!immediate){
+   // For explicit save-and-quit, let the VM finish its current tick before
+   // reading MEMFS. Never synchronously block the UI servicing the worker.
+   const vm=this.module,until=performance.now()+1500;
+   while(vm.webTransitionPending()){
+    if(performance.now()>until)throw Error('PS2 暂停超时，请再试一次');
+    await new Promise(resolve=>setTimeout(resolve,10));
+    if(vm!==this.module||!this.loaded)return;
+   }
+  }
   const bytes=this.lastSave=packCard(this.module.FS,this.lastSave),context=this.context;
   if(!bytes.length)return;
   const persist=()=>this.onSave(bytes,context,undefined,false);
@@ -377,6 +442,8 @@ export class PlayEngine {
   this.frame?.remove();
   if(this.scriptURL)URL.revokeObjectURL(this.scriptURL);
   this.scriptURL=this.frame=this.module=this.canvas=this.audio=this.gain=this.style=null;
+  this.output=null;
+  this.useGS=false;
   this.gate=this.releaseGate=null;
   this.framesReceived=0;
   this.sampleWindow=this.rates=null;

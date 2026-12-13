@@ -1,0 +1,352 @@
+--- a/Source/PS2VM.cpp
++++ b/Source/PS2VM.cpp
+@@ -1,0 +2 @@
++#include <emscripten/emscripten.h>
+@@ -921 +922 @@
+-			std::this_thread::sleep_for(std::chrono::milliseconds(100));
++			m_mailBox.WaitForCall(100);
+@@ -955,0 +957 @@
++							const double begin = emscripten_get_now();
+@@ -956,0 +959,3 @@
++							const auto elapsed = emscripten_get_now() - begin;
++							if(elapsed > 0 && elapsed < 60000)
++								gsWaitMicros.fetch_add(static_cast<uint32_t>(elapsed * 1000), std::memory_order_relaxed);
+--- a/Source/PS2VM.h
++++ b/Source/PS2VM.h
+@@ -1,0 +2 @@
++#include <atomic>
+@@ -50,0 +52,12 @@
++	// Send both transitions through the VM queue, including rapid pause/resume.
++	void SetWebPaused(bool paused)
++	{
++		pendingWebTransitions++;
++		m_mailBox.SendCall([this, paused]() {
++			if(paused) PauseImpl();
++			else ResumeImpl();
++			pendingWebTransitions--;
++		});
++	}
++	std::atomic<uint32_t> pendingWebTransitions{0};
++	std::atomic<uint32_t> gsWaitMicros{0};
+--- a/Source/ee/Ee_SubSystem.cpp
++++ b/Source/ee/Ee_SubSystem.cpp
+@@ -425,0 +426,3 @@
++	// Data RAM only. VU microcode writes still go through invalidation handlers.
++	m_EE.MapPages(PS2::VUMEM0ADDR, PS2::VUMEM0SIZE, m_vuMem0);
++	m_EE.MapPages(PS2::VUMEM1ADDR, PS2::VUMEM1SIZE, m_vuMem1);
+--- a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
++++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
+@@ -210 +209,0 @@
+-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, GL_RED);
+@@ -1049,5 +1048 @@
+-	{
+-		GLenum drawBufferId = GL_COLOR_ATTACHMENT0;
+-		glDrawBuffers(1, &drawBufferId);
+-		CHECKGLERROR();
+-	}
++	// WebGL 2 FBOs already default to COLOR_ATTACHMENT0.
+@@ -1793,5 +1788,7 @@
+-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, m_renderState.texture0MinFilter);
+-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, m_renderState.texture0MagFilter);
+-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, m_renderState.texture0WrapS);
+-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, m_renderState.texture0WrapT);
+-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, m_renderState.texture0AlphaAsIndex ? GL_ALPHA : GL_RED);
++		if(m_renderState.texture0Handle)
++		{
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, m_renderState.texture0MinFilter);
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, m_renderState.texture0MagFilter);
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, m_renderState.texture0WrapS);
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, m_renderState.texture0WrapT);
++		}
+@@ -1801,4 +1798,7 @@
+-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++		if(m_renderState.texture1Handle)
++		{
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++		}
+@@ -1815,4 +1815,8 @@
+-	glBindBufferBase(GL_UNIFORM_BUFFER, 0, m_vertexParamsBuffer);
+-	glBindBufferBase(GL_UNIFORM_BUFFER, 1, m_fragmentParamsBuffer);
+-
+-	glBindBuffer(GL_ARRAY_BUFFER, m_primBuffer);
++	if(!(m_validGlState & GLSTATE_PRIM_BINDINGS))
++	{
++		glBindBufferBase(GL_UNIFORM_BUFFER, 0, m_vertexParamsBuffer);
++		glBindBufferBase(GL_UNIFORM_BUFFER, 1, m_fragmentParamsBuffer);
++		glBindBuffer(GL_ARRAY_BUFFER, m_primBuffer);
++		glBindVertexArray(m_primVertexArray);
++		m_validGlState |= GLSTATE_PRIM_BINDINGS;
++	}
+@@ -1820,2 +1823,0 @@
+-
+-	glBindVertexArray(m_primVertexArray);
+@@ -1918,0 +1921 @@
++	m_validGlState &= ~GLSTATE_PRIM_BINDINGS;
+--- a/Source/gs/GSH_OpenGL/GSH_OpenGL.h
++++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.h
+@@ -466,0 +467 @@
++		GLSTATE_PRIM_BINDINGS = 0x0800,
+--- a/Source/gs/GSHandler.cpp
++++ b/Source/gs/GSHandler.cpp
+@@ -542 +542,3 @@
+-	SendGSCall(std::bind(&CGSHandler::InitializeImpl, this), true);
++	// The browser polls initialization status before booting a disc. Do not
++	// block the UI thread while WebKit/Chromium acquires a graphics context.
++	SendGSCall(std::bind(&CGSHandler::InitializeImpl, this), false);
+--- a/Source/ui_js/CMakeLists.txt
++++ b/Source/ui_js/CMakeLists.txt
+@@ -67 +67 @@
+-target_link_options(Play PRIVATE "-sOFFSCREEN_FRAMEBUFFER=1")
++target_link_options(Play PRIVATE "-sOFFSCREEN_FRAMEBUFFER=1" "-sMIN_WEBGL_VERSION=2")
+--- a/Source/ui_js/GSH_OpenGLJs.cpp
++++ b/Source/ui_js/GSH_OpenGLJs.cpp
+@@ -1,0 +2,5 @@
++#include <emscripten/emscripten.h>
++#include <atomic>
++
++std::atomic<int> gsStatus{0};
++std::atomic<bool> gsFramePending{false};
+@@ -12,0 +18,19 @@
++static int CreateContext(const char* target)
++{
++	EmscriptenWebGLContextAttributes attr;
++	emscripten_webgl_init_context_attributes(&attr);
++	attr.proxyContextToMainThread = EMSCRIPTEN_WEBGL_CONTEXT_PROXY_DISALLOW;
++	attr.majorVersion = 2;
++	attr.minorVersion = 0;
++	attr.alpha = false;
++	attr.antialias = false;
++	attr.depth = false;
++	attr.powerPreference = EM_WEBGL_POWER_PREFERENCE_HIGH_PERFORMANCE;
++	return emscripten_webgl_create_context(target, &attr);
++}
++
++static int MainContext()
++{
++	return CreateContext("#outputCanvas");
++}
++
+@@ -15 +39,25 @@
+-	emscripten_webgl_make_context_current(m_context);
++	// A worker can support OffscreenCanvas but not WebGL2 or bitmap transfers.
++	bool worker = EM_ASM_INT({
++		try {
++			if(typeof WebGLRenderingContext !== 'function' || typeof WebGL2RenderingContext !== 'function') return 0;
++			const surface = new OffscreenCanvas(640, 480);
++			if(!surface.transferToImageBitmap) return 0;
++			if(!surface.getContext('webgl2', {
++				alpha: false, antialias: false, depth: false, powerPreference: 'high-performance'
++			})) return 0;
++			surface.transferToImageBitmap().close();
++			specialHTMLTargets['!gs'] = surface;
++			return 1;
++		} catch(e) { return 0; }
++	});
++	if(worker) m_context = CreateContext("!gs");
++	if(!m_context)
++	{
++		worker = false;
++		m_context = emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_I, &MainContext);
++	}
++	if(!m_context || emscripten_webgl_make_context_current(m_context) != EMSCRIPTEN_RESULT_SUCCESS)
++	{
++		gsStatus.store(-1);
++		return;
++	}
+@@ -16,0 +65 @@
++	gsStatus.store(worker ? 2 : 1);
+@@ -25,0 +75,17 @@
++	if(gsStatus.load() == 1)
++	{
++		// Run behind queued GL commands on the same thread as the canvas.
++		MAIN_THREAD_ASYNC_EM_ASM({ Module['onPlayPresent'](); });
++	}
++	else if(gsStatus.load() == 2)
++	{
++		// Only one bitmap may be pending. Never skip simulated draws, VBlank or audio.
++		if(gsFramePending.exchange(true)) return;
++		EM_ASM({
++			try {
++				if(GLctx.isContextLost()) throw Error();
++				const image = specialHTMLTargets['!gs'].transferToImageBitmap();
++				postMessage({cmd: 'playFrame', image}, [image]);
++			} catch(e) { postMessage({cmd: 'playFrameError'}); }
++		});
++	}
+--- a/Source/ui_js/Main.cpp
++++ b/Source/ui_js/Main.cpp
+@@ -13 +13,2 @@
+-EMSCRIPTEN_WEBGL_CONTEXT_HANDLE g_context = 0;
++extern std::atomic<int> gsStatus;
++extern std::atomic<bool> gsFramePending;
+@@ -19 +20 @@
+-	printf("Play! c15873b5 - Web Arcade mobile 1\r\n");
++	printf("Play! c15873b5 - Web Arcade GS 1\r\n");
+@@ -43,11 +43,0 @@
+-	EmscriptenWebGLContextAttributes attr;
+-	emscripten_webgl_init_context_attributes(&attr);
+-	attr.majorVersion = 2;
+-	attr.minorVersion = 0;
+-	attr.alpha = false;
+-	attr.antialias = false;
+-	attr.depth = false;
+-	attr.powerPreference = EM_WEBGL_POWER_PREFERENCE_HIGH_PERFORMANCE;
+-	g_context = emscripten_webgl_create_context("#outputCanvas", &attr);
+-	assert(g_context >= 0);
+-
+@@ -57 +47 @@
+-	g_virtualMachine->CreateGSHandler(CGSH_OpenGLJs::GetFactoryFunction(g_context));
++	g_virtualMachine->CreateGSHandler(CGSH_OpenGLJs::GetFactoryFunction(0));
+@@ -145,0 +136,7 @@
++void setWebPaused(bool paused) { g_virtualMachine->SetWebPaused(paused); }
++bool webTransitionPending() { return g_virtualMachine->pendingWebTransitions.load() != 0; }
++int getGsStatus() { return gsStatus.load(); }
++void releaseFrame() { gsFramePending.store(false); }
++unsigned int getGsWaitMicros() { return g_virtualMachine->gsWaitMicros.load(); }
++unsigned int getDrawCalls() { return CStatsManager::GetInstance().GetDrawCalls(); }
++
+@@ -152,0 +150,6 @@
++	function("getGsWaitMicros", &getGsWaitMicros);
++	function("getDrawCalls", &getDrawCalls);
++	function("webTransitionPending", &webTransitionPending);
++	function("getGsStatus", &getGsStatus);
++	function("releaseFrame", &releaseFrame);
++	function("setWebPaused", &setWebPaused);
+--- a/deps/CodeGen/include/Jitter_CodeGen_Wasm.h
++++ b/deps/CodeGen/include/Jitter_CodeGen_Wasm.h
+@@ -83 +83,2 @@
+-		void PushRelativeAddress(CSymbol*);
++		void PushRelativeBase(CSymbol*);
++		void WriteRelativeOffset(CSymbol*);
+@@ -88,3 +88,0 @@
+-
+-		void PushRelativeRefAddress(CSymbol*);
+-		void PushRelativeRef(CSymbol*);
+--- a/deps/CodeGen/src/Jitter_CodeGen_Wasm.cpp
++++ b/deps/CodeGen/src/Jitter_CodeGen_Wasm.cpp
+@@ -662,8 +662,3 @@
+-void CCodeGen_Wasm::PushRelativeAddress(CSymbol* symbol)
+-{
+-	assert(
+-	    (symbol->m_type == SYM_RELATIVE) ||
+-	    (symbol->m_type == SYM_RELATIVE64) ||
+-	    (symbol->m_type == SYM_FP_RELATIVE32) ||
+-	    (symbol->m_type == SYM_RELATIVE128));
+-
++void CCodeGen_Wasm::PushRelativeBase(CSymbol* symbol)
++{
++	assert(symbol->IsRelative());
+@@ -672,4 +667,15 @@
+-	m_functionStream.Write8(Wasm::INST_I32_CONST);
+-	CWasmModuleBuilder::WriteSLeb128(m_functionStream, symbol->m_valueLow);
+-
+-	m_functionStream.Write8(Wasm::INST_I32_ADD);
++	//Fold fixed context offsets into the load/store memarg. Keep explicit
++	//wrapping addition for negative displacements since memarg is unsigned.
++	auto offset = static_cast<int32>(symbol->m_valueLow);
++	if(offset < 0)
++	{
++		m_functionStream.Write8(Wasm::INST_I32_CONST);
++		CWasmModuleBuilder::WriteSLeb128(m_functionStream, offset);
++		m_functionStream.Write8(Wasm::INST_I32_ADD);
++	}
++}
++
++void CCodeGen_Wasm::WriteRelativeOffset(CSymbol* symbol)
++{
++	auto offset = static_cast<int32>(symbol->m_valueLow);
++	CWasmModuleBuilder::WriteULeb128(m_functionStream, (offset < 0) ? 0 : offset);
+@@ -680 +686 @@
+-	PushRelativeAddress(symbol);
++	PushRelativeBase(symbol);
+@@ -684 +690 @@
+-	m_functionStream.Write8(0x00);
++	WriteRelativeOffset(symbol);
+@@ -705,21 +710,0 @@
+-void CCodeGen_Wasm::PushRelativeRefAddress(CSymbol* symbol)
+-{
+-	assert(symbol->m_type == SYM_REL_REFERENCE);
+-
+-	PushContext();
+-
+-	m_functionStream.Write8(Wasm::INST_I32_CONST);
+-	CWasmModuleBuilder::WriteSLeb128(m_functionStream, symbol->m_valueLow);
+-
+-	m_functionStream.Write8(Wasm::INST_I32_ADD);
+-}
+-
+-void CCodeGen_Wasm::PushRelativeRef(CSymbol* symbol)
+-{
+-	PushRelativeRefAddress(symbol);
+-
+-	m_functionStream.Write8(Wasm::INST_I32_LOAD);
+-	m_functionStream.Write8(0x02);
+-	m_functionStream.Write8(0x00);
+-}
+-
+@@ -750,0 +736 @@
++	case SYM_REL_REFERENCE:
+@@ -752,3 +737,0 @@
+-		break;
+-	case SYM_REL_REFERENCE:
+-		PushRelativeRef(symbol);
+@@ -802 +785 @@
+-		PushRelativeAddress(symbol);
++		PushRelativeBase(symbol);
+@@ -823 +806 @@
+-		m_functionStream.Write8(0x00);
++		WriteRelativeOffset(symbol);
+@@ -834 +817 @@
+-		m_functionStream.Write8(0x00);
++		WriteRelativeOffset(symbol);
+@@ -842 +825 @@
+-		m_functionStream.Write8(0x00);
++		WriteRelativeOffset(symbol);
+@@ -851 +834 @@
+-		m_functionStream.Write8(0x00);
++		WriteRelativeOffset(symbol);
+--- a/deps/CodeGen/src/Jitter_CodeGen_Wasm_64.cpp
++++ b/deps/CodeGen/src/Jitter_CodeGen_Wasm_64.cpp
+@@ -44 +44 @@
+-	PushRelativeAddress(symbol);
++	PushRelativeBase(symbol);
+@@ -48 +48 @@
+-	m_functionStream.Write8(0x00);
++	WriteRelativeOffset(symbol);
+--- a/deps/CodeGen/src/Jitter_CodeGen_Wasm_Fpu.cpp
++++ b/deps/CodeGen/src/Jitter_CodeGen_Wasm_Fpu.cpp
+@@ -39 +39 @@
+-	PushRelativeAddress(symbol);
++	PushRelativeBase(symbol);
+@@ -43 +43 @@
+-	m_functionStream.Write8(0x00);
++	WriteRelativeOffset(symbol);
+@@ -189,4 +189 @@
+-	PushRelativeAddress(src1);
+-	m_functionStream.Write8(Wasm::INST_I32_LOAD);
+-	m_functionStream.Write8(0x02);
+-	m_functionStream.Write8(0x00);
++	PushRelative(src1);
+@@ -215 +212 @@
+-	m_functionStream.Write8(0x00);
++	WriteRelativeOffset(dst);
+--- a/deps/CodeGen/src/Jitter_CodeGen_Wasm_Md.cpp
++++ b/deps/CodeGen/src/Jitter_CodeGen_Wasm_Md.cpp
+@@ -102 +102 @@
+-	PushRelativeAddress(symbol);
++	PushRelativeBase(symbol);
+@@ -107 +107 @@
+-	m_functionStream.Write8(0x00);
++	WriteRelativeOffset(symbol);
+--- a/deps/CodeGen/src/Jitter_RegAlloc.cpp
++++ b/deps/CodeGen/src/Jitter_RegAlloc.cpp
+@@ -16,0 +17,3 @@
++	//Wasm uses locals. With no allocatable registers there can be no loads or spills.
++	if(!m_codeGen->GetAvailableRegisterCount() && !m_codeGen->GetAvailableMdRegisterCount()) return;
++
