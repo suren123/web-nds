@@ -5,7 +5,7 @@ import graphics
 N = 1024
 
 
-def build_cpu_elf(passes=112, graphics_load=False, rows=8, verify=False) -> bytearray:
+def build_cpu_elf(passes=112, graphics_load=False, rows=8, verify=False, wide=False) -> bytearray:
     """Use 1024 particles and ~30 EE instructions per particle/pass/VBlank.
 
     56 passes is ~1.72M instructions, 112 is ~3.44M, 144 is ~4.42M.
@@ -36,6 +36,14 @@ def build_cpu_elf(passes=112, graphics_load=False, rows=8, verify=False) -> byte
     size = len(elf) - 4096
     pack_into('<II', elf, 52 + 16, size, size)
 
+    # The wide version visits eight different routines per inner iteration.
+    # Its larger instruction stream lives after the data, not in the small
+    # gap before the packet. Both versions do the same physics calculations.
+    batch = 4 if wide else 1
+    if wide:
+        code_pos = (len(elf) + 4095) & ~4095
+        start_pc = base + code_pos - 4096
+        pack_into('<II', elf, wait, 0x08000000 | (start_pc >> 2), 0)
     words = []
     emit = words.append
     pc = lambda: start_pc + 4 * len(words)
@@ -47,23 +55,27 @@ def build_cpu_elf(passes=112, graphics_load=False, rows=8, verify=False) -> byte
     def branch(op, target):
         emit(op | (((target - pc() - 4) // 4) & 0xffff))
 
-    # Skip the inline callable kernel on entry.
-    emit(0x08000000 | ((start_pc + 12 * 4) >> 2))
+    # Skip the callable routines on entry.
+    routines = []
+    copies = batch * 2 if wide else 1
+    emit(0x08000000 | ((start_pc + (2 + 10 * copies) * 4) >> 2))
     emit(0)
-    advance = pc()
-    # f0=position, f1=velocity. Semi-implicit integration of a damped spring
-    # with a sign-dependent restoring force. BLTZ uses the position sign bit.
-    emit(fp(2, 1, 1, 4))            # mul.s f1,f1,f4
-    emit(0x05C00003)                # bltz $14,positive_impulse
-    emit(fp(2, 2, 0, 5))            # mul.s f2,f0,f5 (delay slot)
-    emit(0x08000000 | ((advance + 6*4) >> 2))
-    emit(fp(1, 1, 1, 6))            # sub.s f1,f1,f6 (delay slot)
-    emit(fp(0, 1, 1, 6))            # add.s f1,f1,f6
-    emit(fp(1, 1, 1, 2))            # sub.s f1,f1,f2
-    emit(0x03E00008)                # jr $31
-    emit(fp(0, 0, 0, 1))            # add.s f0,f0,f1 (delay slot)
-    emit(0)
-    assert pc() == start_pc + 12 * 4
+    for _ in range(copies):
+        advance = pc()
+        routines.append(advance)
+        # f0=position, f1=velocity. Semi-implicit integration of a damped spring
+        # with a sign-dependent restoring force. BLTZ uses the position sign bit.
+        emit(fp(2, 1, 1, 4))            # mul.s f1,f1,f4
+        emit(0x05C00003)                # bltz $14,positive_impulse
+        emit(fp(2, 2, 0, 5))            # mul.s f2,f0,f5 (delay slot)
+        emit(0x08000000 | ((advance + 6*4) >> 2))
+        emit(fp(1, 1, 1, 6))            # sub.s f1,f1,f6 (delay slot)
+        emit(fp(0, 1, 1, 6))            # add.s f1,f1,f6
+        emit(fp(1, 1, 1, 2))            # sub.s f1,f1,f2
+        emit(0x03E00008)                # jr $31
+        emit(fp(0, 0, 0, 1))            # add.s f0,f0,f1 (delay slot)
+        emit(0)
+    assert pc() == start_pc + (2 + 10 * copies) * 4
 
     load(18, particle_addr)
     load(13, particle_addr + 16*N)
@@ -79,14 +91,14 @@ def build_cpu_elf(passes=112, graphics_load=False, rows=8, verify=False) -> byte
     restart = pc()
     emit(0x02406021)                # addu $12,$18,$0
     particle = pc()
-    for pos in [0, 8]:
+    for index, pos in enumerate(range(0, 16 * batch, 8)):
         emit(0xC5800000 | pos)      # lwc1 f0,pos($12)
         emit(0xC5810000 | (pos+4))  # lwc1 f1,pos+4($12)
-        emit(0x0C000000 | (advance >> 2))
+        emit(0x0C000000 | (routines[index % copies] >> 2))
         emit(0x440E0000)            # mfc1 $14,f0 (delay slot)
         emit(0xE5800000 | pos)      # swc1 f0,pos($12)
         emit(0xE5810000 | (pos+4))  # swc1 f1,pos+4($12)
-    emit(0x258C0010)                # addiu $12,$12,16
+    emit(0x258C0000 | (16 * batch))  # addiu $12,$12,stride
     branch(0x158D0000, particle)    # bne $12,$13,particle
     emit(0)
     emit(0x2610FFFF)                # addiu $16,$16,-1
@@ -110,6 +122,10 @@ def build_cpu_elf(passes=112, graphics_load=False, rows=8, verify=False) -> byte
         emit(0x15CFFFFF)            # bne $14,$15,here
         emit(0)
     code = pack(f'<{len(words)}I', *words) + tail
-    assert wait + len(code) <= 0x1200
-    elf[wait:wait+len(code)] = code
+    if wide:
+        elf.extend(bytes(code_pos - len(elf)) + code)
+        pack_into('<II', elf, 52 + 16, len(elf) - 4096, len(elf) - 4096)
+    else:
+        assert wait + len(code) <= 0x1200
+        elf[wait:wait+len(code)] = code
     return elf

@@ -95,6 +95,36 @@ try {
   assert.equal(engine.rates.groups,groups);
   engine.pause();
  }
+ // No extra per-frame WebAssembly imports. Compute per-frame work and
+ // coverage from the same active window, even when native counters wrap.
+ let prior=[0xffff0000,0xfffffff0,15,0xffffe000,0xffffa000],calls=0;
+ engine.module.getWebMetric=i=>{calls++;return prior[i];};
+ engine.module.getWebGroups=()=>8;
+ engine.resume();
+ engine.presentFrame();
+ assert.equal(calls,5);
+ for(let i=1;i<30;i++){
+  time+=100;
+  engine.presentFrame();
+ }
+ assert.equal(calls,5);
+ prior=prior.map((n,i)=>(n+[2560000,160,40,150000,117000][i])>>>0);
+ time+=100;
+ ticks+=160;
+ engine.presentFrame();
+ assert.equal(calls,10);
+ assert.equal(engine.rates.workMs,16);
+ assert.equal(engine.rates.overBudget,25);
+ assert.equal(engine.rates.groupCoverage,78);
+ engine.pause();
+ time+=5000;
+ engine.resume();
+ engine.presentFrame();
+ time+=3000;
+ engine.presentFrame();
+ assert.equal(engine.rates.workMs,undefined);
+ assert.equal(engine.rates.groupCoverage,undefined);
+ engine.pause();
 } finally {
  engine.stop();
  performance.now=original;

@@ -31,8 +31,13 @@ WebKit 测试需安装 Playwright WebKit。设置 `PLAY_ASSET_DIR` 可从本机�
 WEBKIT=1 BENCHMARK_SECONDS=5 python3 -B tests/ps2-lab/adapter.py
 WEBKIT=1 BENCHMARK_GRAPHICS=1 BENCHMARK_SECONDS=10 python3 -B tests/ps2-lab/adapter.py
 WEBKIT=1 BENCHMARK_IOS=1 BENCHMARK_SECONDS=12 python3 -B tests/ps2-lab/adapter.py
+WEBKIT=1 BENCHMARK_WIDE=1 BENCHMARK_SECONDS=12 python3 -B tests/ps2-lab/adapter.py
 ```
 
 前两条命令先后正序、逆序运行五档模式，预热 1.8 秒后采样。`base` 运行默认绘制循环，`LWL` 在循环的分支延迟槽加入一条读取指令，反复触发 Wasm 辅助函数。`graphics` 每次垂直消隐绘制 128 块图案，共 1,024 个三角形，还会把变色分量经过浮点转换及两处 VU 数据内存读写。`gs` 统计每秒内核 GS 计数增量，`observed` 统计浏览器每秒观察到的更新次数。LWL 是专门的压力测试，其提升比例不适用于一般游戏。EE 75% 每个模拟周期执行的指令数更少，需另行核对实际游戏动作、声音和计时。
 
 `BENCHMARK_IOS=1` 对照正常主频下的并行版和 iOS 版。每帧更新 1,024 个粒子各 112 次，调用浮点运算、分支和子程序，再绘制 288 块图案和背景。单独的功能测试还会核对一个粒子的计算结果，检查指令组已启用、跨模式记忆卡和离线启动。桌面浏览器仅模拟 iPhone 的用户代理来选择内核，不能预测实机游戏帧率、温度或续航。
+
+`BENCHMARK_WIDE=1` 改为展开四个粒子，轮流调用八段子程序，每帧更新每个粒子 118 次，保持相同绘制量。采样超过 3 秒时，检查绘制量和 iOS 的工作时间、超时比例与 EE 合并覆盖率。耗时在限速等待之前记录。覆盖率取约 1/64 的模拟调度片段，统计经过合并路径的 EE 周期占比。
+
+可选的 `PLAY_IOS_PREVIOUS_DIR` 指向 pwa28 的 `dist/play-ios` 目录。脚本会额外模拟离线更新，移除新版内核并仅提供上一版缓存，检查能否载入画面并保留记忆卡。

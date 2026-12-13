@@ -69,7 +69,7 @@ def stage(root, output, gs=False, ios=False):
         data = (built / asset).read_bytes()
         print(asset, len(data), sha256(data).hexdigest())
         (output / asset).write_bytes(data)
-    variant = 'iOS 1' if ios else 'GS 1' if gs else 'mobile 1'
+    variant = 'iOS 2' if ios else 'GS 1' if gs else 'mobile 1'
     notices = [f'Web Arcade {variant}, based on https://github.com/jpd002/Play-/tree/c15873b5',
                'Modified Wasm calls, output context and optional EE clock. See scripts/play-mobile.patch.']
     if gs or ios:

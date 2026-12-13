@@ -43,13 +43,15 @@ PS2 游戏详情里的「运行模式」按游戏保存在本机。切换前请�
 - 「原版」默认使用 Play! 官方网页内核。
 - 「移动优化」使用同一版本的定制构建。启用 WebAssembly SIMD 编译，生成的代码可直接调用 Wasm 内存辅助函数。关闭最终输出画布的多重采样和深度缓冲，保留游戏内部的深度测试和 640×480 输出。
 - 「并行优化」在移动版基础上减少重复的 WebGL 调用，优化 Wasm 指令生成和向量单元数据访问。支持时在独立图形线程里运行 WebGL 2，每次最多传递一张待显示画面。启动时检测到不支持这种渲染方式，会自动改用主线程的兼容渲染。遇到黑屏、图像异常或速度下降时可切回「移动优化」。
-- 「iOS 并行增强」是 iPhone 和 iPad 上的 WebKit 实验选项，支持主屏幕应用。它沿用并行版的图形线程和 Wasm SIMD，把频繁连用的 PS2 主处理器指令块编译到同一个 Wasm 模块里，减少模块切换。兼容渲染下也会合并提交绘图状态和绘制命令。若浏览器拒绝编译指令组，内核仍可逐块执行。遇到兼容性问题请切回「并行优化」。在其他平台读取这项偏好时也按「并行优化」运行。
+- 「iOS 并行增强」是 iPhone 和 iPad 上的 WebKit 实验选项，支持主屏幕应用。它沿用并行版的图形线程和 Wasm SIMD，把频繁连用的 PS2 主处理器指令块编译进同一个 Wasm 函数，减少跨模块调用。进入新场景后会继续收集常用代码。兼容渲染下也会合并提交绘图状态和绘制命令。若浏览器拒绝编译指令组，内核仍可逐块执行。遇到兼容性问题请切回「并行优化」。在其他平台读取这项偏好时也按「并行优化」运行。
 - 以上四种模式均保持正常主频。两个附带「EE 75%」的选项将模拟的 PS2 主处理器 Emotion Engine 从约 295 MHz 降到约 221 MHz。手机主频不受影响。每个模拟周期需要执行的指令更少，有时能缓解断音，也可能让游戏动作变慢或影响兼容性。建议先试正常主频。
 
 在「设置」里打开「显示 FPS」，在同一场景连续运行至少 3 秒后暂停。PS2 菜单显示最近一个完整 3 秒采样窗口的平均值。
 
 - 「内核」统计 Play! 每秒上报的 GS 帧数。「画面」统计网页刷新时观察到新帧的次数。原版和移动版通过 GS 计数变化估算画面。并行版用独立的画面提交信号计数，仍可能包含重复图像，无法直接反映游戏逻辑速度或屏幕实际呈现的帧数。
 - 并行版还会显示渲染路径、图形等待和每帧绘制次数。「图形等待」按模拟线程在垂直消隐时提交画面和等待绘图的耗时占比估算，不能当成 GPU 利用率。关闭 FPS 后网页停止逐帧读取计数器。
+- pwa29 的「iOS 并行增强」额外显示三个指标。「内核耗时」是每个模拟帧从开始到限速等待前的平均耗时，包含线程被系统暂停的时间。「超时帧」是耗时超过当前制式单帧时长的比例，60 Hz 约为 16.7 ms，50 Hz 为 20 ms。「EE 合并」按抽样的模拟周期估算有多少主处理器工作走了合并路径。它随场景变化，不能直接换算为提速百分比。
+- 更新后第一次启动 iOS 内核请保持联网。若新版下载或校验失败，应用会尝试使用已缓存并通过完整性校验的上一版。暂停菜单显示「iOS 旧版」时，联网后从游戏库重新启动即可重试。
 
 EmulatorJS 使用 GameManager、WebAssembly 内核和独立 WebGL 画布。触控层叠加在画布上，游戏中静止按键不用逐帧重画。WebGL 显示无法证明游戏内部的 3D 已由 GPU 渲染。NDS 继续使用原有的 Worker、双屏显示和软件 3D 渲染。FPS 浮层按各内核上报的新帧计数，PSP 统计完成的主循环回调，可能包含游戏内部的重复画面。
 
@@ -69,7 +71,7 @@ EmulatorJS 使用 GameManager、WebAssembly 内核和独立 WebGL 画布。触�
 - `python3 scripts/prepare-play.py` 下载 Play! 的官方发布文件和许可，核对固定哈希后放入 `dist/play/`，仅使用 PS2 时需要。
 - `python3 scripts/build-play-mobile.py /tmp/play-mobile` 重建可选的 PS2 移动版。使用 Python 3.12、emsdk 4.0.1、CMake 3.29.6、Ninja 和 patch。脚本核验每个源码包，应用 `scripts/play-mobile.patch` 并输出构建文件、许可和校验值。发布文件在 `dist/play-mobile/`，运行时由 `dist/play-engine.mjs` 核验大小和 SHA-256。所有 Play! 构建均按需加载。
 - `python3 scripts/build-play-mobile.py --gs /tmp/play-gs` 在移动版补丁之后应用 `scripts/play-gs.patch`，重建 `dist/play-gs/` 对应的并行版。两档主频共用同一份约 2.45 MB 的 JS 和 Wasm 文件。
-- `python3 scripts/build-play-mobile.py --ios /tmp/play-ios` 在并行版补丁之后应用 `scripts/play-ios.patch`，重建 `dist/play-ios/` 对应的 iOS 版。仅在选择该模式后下载约 2.46 MB 的 JS 和 Wasm 文件。
+- `python3 scripts/build-play-mobile.py --ios /tmp/play-ios` 在并行版补丁之后应用 `scripts/play-ios.patch`，重建 `dist/play-ios/` 对应的 iOS 版。仅在选择该模式后下载约 2.47 MB 的 JS 和 Wasm 文件。
 - `npm run dev`：本地开发服务器，访问 http://localhost:4173。
 - `npm run package`：更新开源网页源码下载包。
 

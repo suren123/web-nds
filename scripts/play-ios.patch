@@ -2,43 +2,54 @@
 +++ b/Source/BasicBlock.cpp
 @@ -5,0 +6 @@
 +#include "Jitter_CodeGen_Wasm.h"
-@@ -98,0 +100,18 @@
-+		// Preserve the exact translated code, including compile hints, without
-+		// rereading guest RAM when a loop becomes hot. Cap retained code.
-+		if(m_category == BLOCK_CATEGORY_PS2_EE && !IsEmpty() && m_begin >= 0x100000)
-+		{
-+			static size_t retained = 0;
-+			auto& body = static_cast<Jitter::CCodeGen_Wasm*>(jitter->GetCodeGen())->lastBody;
-+			using Body = CWasmModuleBuilder::FUNCTION;
-+			const auto bytes = sizeof(Body) + body.code.capacity() +
-+			                   body.calls.capacity() * sizeof(body.calls.front()) + 64;
-+			if(bytes <= 4096 && retained + bytes <= 12 * 1024 * 1024)
-+			{
-+				retained += bytes;
-+				webBody = std::shared_ptr<Body>(new Body(std::move(body)), [bytes](Body* ptr) {
-+					delete ptr;
-+					retained -= bytes;
-+				});
-+			}
-+		}
-@@ -455,0 +475 @@
+@@ -77 +78 @@
+-void CBasicBlock::Compile()
++void CBasicBlock::Compile(CWasmModuleBuilder::FUNCTION* translated)
+@@ -98,0 +100,4 @@
++		// Forward the original translation. Never re-read guest RAM to
++		// optimize a block that may already have been modified.
++		if(translated)
++			*translated = std::move(static_cast<Jitter::CCodeGen_Wasm*>(jitter->GetCodeGen())->lastBody);
+@@ -275,0 +281,18 @@
++
++	// Non-looping branches can select the next PC with Wasm select. Keep
++	// Play!'s internal loop path when the target is this block itself.
++	if(!loopsOnItself)
++	{
++		jitter->PushRel(offsetof(CMIPS, m_State.nDelayedJumpAddr));
++		jitter->PushCst(MIPS_INVALID_PC);
++		jitter->Cmp(Jitter::CONDITION_NE);
++		jitter->PushRel(offsetof(CMIPS, m_State.nDelayedJumpAddr));
++		jitter->PushRel(offsetof(CMIPS, m_State.nPC));
++		jitter->PushCst(m_end - m_begin + 4);
++		jitter->Add();
++		jitter->Select();
++		jitter->PullRel(offsetof(CMIPS, m_State.nPC));
++		jitter->PushCst(MIPS_INVALID_PC);
++		jitter->PullRel(offsetof(CMIPS, m_State.nDelayedJumpAddr));
++		return;
++	}
+@@ -455,0 +479 @@
 +	webBody = other->webBody;
 --- a/Source/BasicBlock.h
 +++ b/Source/BasicBlock.h
 @@ -4,0 +5 @@
 +#include "WasmModuleBuilder.h"
-@@ -75,0 +77,3 @@
+@@ -76 +77,4 @@
+-	void Compile();
 +	using Entry = void (*)(void*);
 +	Entry WebEntry() const { return reinterpret_cast<Entry>(m_function.GetCode()); }
-+	std::shared_ptr<const CWasmModuleBuilder::FUNCTION> webBody;
++	std::weak_ptr<const CWasmModuleBuilder::FUNCTION> webBody;
++	void Compile(CWasmModuleBuilder::FUNCTION* = nullptr);
 --- a/Source/FrameLimiter.cpp
 +++ b/Source/FrameLimiter.cpp
-@@ -2,2 +2,2 @@
+@@ -2,2 +2,3 @@
 -#include <cassert>
 -#include <thread>
 +#include <emscripten/emscripten.h>
 +#include <emscripten/threading.h>
-@@ -5,19 +5,2 @@
++#include <atomic>
+@@ -5,11 +6 @@
 -CFrameLimiter::CFrameLimiter()
 -{
 -#ifdef _WIN32
@@ -50,7 +61,8 @@
 -		m_frameTimes[i] = std::chrono::microseconds(0);
 -	}
 -}
--
++std::atomic<uint32> webWorkMicros{0}, webFrameCount{0}, webOverBudget{0};
+@@ -17,7 +8,2 @@
 -CFrameLimiter::~CFrameLimiter()
 -{
 -#ifdef _WIN32
@@ -60,36 +72,47 @@
 -}
 +CFrameLimiter::CFrameLimiter() = default;
 +CFrameLimiter::~CFrameLimiter() = default;
-@@ -27,3 +10 @@
+@@ -27,3 +13,2 @@
 -	assert(!m_frameStarted);
 -	m_lastFrameTime = std::chrono::high_resolution_clock::now();
 -	m_frameStarted = true;
-+	if(!m_target) m_target = emscripten_get_now();
-@@ -34,3 +15,6 @@
++	m_begin = emscripten_get_now();
++	if(!m_target) m_target = m_begin;
+@@ -34,3 +19,6 @@
 -	assert(m_frameStarted);
 -
 -	//Add current frame time to array
 +	if(!m_period) return;
 +	m_target += m_period;
 +	const double now = emscripten_get_now();
-+	// Carry ordinary scheduling jitter into the next deadline. Do not
-+	// accumulate a catch-up burst after pauses, compilation stalls or sleep.
-+	if(now - m_target > m_period)
-@@ -38,4 +22,2 @@
++	// Measure VM elapsed time before throttling. A partial frame across
++	// pause, initialization or a video mode switch has no start marker.
++	if(m_begin)
+@@ -38,4 +26,7 @@
 -		auto currentFrameTime = std::chrono::high_resolution_clock::now();
 -		auto frameDuration = std::chrono::duration_cast<std::chrono::microseconds>(currentFrameTime - m_lastFrameTime);
 -		m_frameTimes[m_frameTimeIndex++] = frameDuration;
 -		m_frameTimeIndex %= MAX_FRAMETIMES;
-+		m_target = now;
-+		return;
-@@ -43,33 +25,4 @@
++		const double ms = now - m_begin;
++		if(ms >= 0 && ms < 60000)
++		{
++			webWorkMicros.fetch_add(static_cast<uint32>(ms * 1000), std::memory_order_relaxed);
++			if(ms > m_period) webOverBudget.fetch_add(1, std::memory_order_relaxed);
++			webFrameCount.fetch_add(1, std::memory_order_relaxed);
++		}
+@@ -43,4 +34,3 @@
 -
 -	//Compute average frame time
 -	std::chrono::microseconds averageFrameTime = std::chrono::microseconds(0);
 -	for(uint32 i = 0; i < MAX_FRAMETIMES; i++)
--	{
++	// Carry ordinary scheduling jitter into the next deadline. Do not
++	// accumulate a catch-up burst after pauses, compilation stalls or sleep.
++	if(now - m_target > m_period)
+@@ -48 +38,2 @@
 -		averageFrameTime += m_frameTimes[i];
--	}
++		m_target = now;
++		return;
+@@ -50,26 +41,4 @@
 -	averageFrameTime /= MAX_FRAMETIMES;
 -
 -	if(averageFrameTime < m_minFrameDuration)
@@ -120,7 +143,7 @@
 +	// of waking every 250 us. No blocking or spinning on the UI thread.
 +	alignas(4) int sleeper = 0;
 +	if(m_target > now) emscripten_futex_wait(&sleeper, 0, m_target - now);
-@@ -80,8 +33,3 @@
+@@ -80,8 +49,3 @@
 -	if(fps == 0)
 -	{
 -		m_minFrameDuration = std::chrono::microseconds(0);
@@ -130,11 +153,13 @@
 -		m_minFrameDuration = std::chrono::microseconds(1000000 / fps);
 -	}
 +	double period = fps ? 1000.0 / fps : 0;
-+	if(period != m_period) m_target = 0;
++	if(period != m_period) ResetTiming();
 +	m_period = period;
 --- a/Source/FrameLimiter.h
 +++ b/Source/FrameLimiter.h
-@@ -22,17 +22,3 @@
+@@ -17,0 +18 @@
++	void ResetTiming() { m_begin = m_target = 0; }
+@@ -22,17 +23,4 @@
 -	typedef std::chrono::high_resolution_clock::time_point TimePoint;
 -
 -	enum
@@ -153,6 +178,7 @@
 -	HANDLE m_timer = 0;
 -#endif
 +	// Monotonic WebKit worker deadline in milliseconds.
++	double m_begin = 0;
 +	double m_period = 0;
 +	double m_target = 0;
 --- a/Source/GenericMipsExecutor.h
@@ -162,6 +188,33 @@
 +		//WebAssembly dispatches via the block lookup. LinkBlock/UnlinkBlock are no-ops.
 +		return;
 +#endif
+--- a/Source/MIPSInstructionFactory.cpp
++++ b/Source/MIPSInstructionFactory.cpp
+@@ -171,0 +172,6 @@
++	// Both PC candidates are pure i32 expressions. Select before the
++	// delay slot, without a control-flow split and a redundant store.
++	m_codeGen->Cmp(condition);
++	m_codeGen->PushRel(offsetof(CMIPS, m_State.nPC));
++	m_codeGen->PushCst((m_instrPosition + 4) + CMIPS::GetBranch(nImmediate));
++	m_codeGen->Add();
+@@ -172,0 +179 @@
++	m_codeGen->Select();
+@@ -174,9 +180,0 @@
+-
+-	m_codeGen->BeginIf(condition);
+-	{
+-		m_codeGen->PushRel(offsetof(CMIPS, m_State.nPC));
+-		m_codeGen->PushCst((m_instrPosition + 4) + CMIPS::GetBranch(nImmediate));
+-		m_codeGen->Add();
+-		m_codeGen->PullRel(offsetof(CMIPS, m_State.nDelayedJumpAddr));
+-	}
+-	m_codeGen->EndIf();
+--- a/Source/PS2VM.cpp
++++ b/Source/PS2VM.cpp
+@@ -635,0 +636 @@
++	m_frameLimiter.ResetTiming();
+@@ -640,0 +642 @@
++	m_frameLimiter.ResetTiming();
 --- a/Source/ee/EeExecutor.cpp
 +++ b/Source/ee/EeExecutor.cpp
 @@ -1,0 +2,4 @@
@@ -169,16 +222,41 @@
 +#include <atomic>
 +#include <algorithm>
 +#include "offsetof_def.h"
-@@ -38,0 +43 @@
+@@ -38,0 +43,2 @@
 +std::atomic<int> webActiveGroups{0};
-@@ -131,0 +137,2 @@
++std::atomic<uint32> webEeCycles{0}, webGroupedCycles{0};
+@@ -131,0 +138,2 @@
 +	ResetGroups();
 +	m_compiledBytes = 0;
-@@ -142,0 +150,3 @@
+@@ -132,0 +141,2 @@
++	m_recent.clear();
++	m_retained = 0;
+@@ -142,0 +153,3 @@
 +	if(!m_groups.empty()) ResetGroups();
 +	else m_generation++;
 +	if(start == 0 && end >= PS2::EE_RAM_SIZE) m_compiledBytes = 0;
-@@ -380,0 +391,178 @@
+@@ -230 +243,19 @@
+-	result->Compile();
++	// Later match code should remain eligible even after a long boot.
++	// Evict translation metadata in FIFO order, never active Wasm code.
++	using Body = CWasmModuleBuilder::FUNCTION;
++	Body body;
++	result->Compile(start >= 0x100000 && start < PS2::EE_RAM_SIZE ? &body : nullptr);
++	if(!body.code.empty() && body.code.size() <= 4096)
++	{
++		size_t bytes = sizeof(Body) + sizeof(Retained) + body.code.capacity() +
++		               body.calls.capacity() * sizeof(body.calls.front()) +
++		               body.typedLocals.capacity() * sizeof(uint16) + 64;
++		while(!m_recent.empty() && m_retained + bytes > 12 * 1024 * 1024)
++		{
++			m_retained -= m_recent.front().bytes;
++			m_recent.pop_front();
++		}
++		m_retained += bytes;
++		m_recent.push_back({std::make_shared<Body>(std::move(body)), bytes});
++		result->webBody = m_recent.back().body;
++	}
+@@ -380,0 +412,261 @@
 +
 +// WebKit normally enters a distinct WebAssembly instance at every MIPS
 +// branch. Repackage hot translated blocks in a single Wasm instance. The
@@ -189,55 +267,89 @@
 +{
 +	auto& state = m_context.m_State;
 +	state.cycleQuota = cycles;
-+	if((++m_sample & 255) == 0 && m_compiledBytes < 2 * 1024 * 1024) SampleGroup();
++	const uint32 sample = ++m_sample * 0x9E3779B1U;
++	if((sample >> 25) == 0 && m_compiledBytes < 2 * 1024 * 1024) SampleGroup();
++	if((sample >> 26) == 1) RunBlocks<true>();
++	else RunBlocks<false>();
++	state.nHasException &= ~MIPS_EXCEPTION_STATUS_QUOTADONE;
++	return state.cycleQuota;
++}
++
++template<bool profile>
++void CEeExecutor::RunBlocks()
++{
++	// Estimate coverage in guest cycles on 1 in 64 slices. The normal
++	// dispatch path has no per-block counters, atomics or timer calls.
++	auto& state = m_context.m_State;
++	const int initial = state.cycleQuota;
++	uint32 grouped = 0;
 +	while(!state.nHasException)
 +	{
 +		const uint32 pc = state.nPC & m_addressMask;
 +		const auto& entry = m_entries[EntryIndex(pc)];
-+		auto func = (entry.function && entry.address == pc) ? entry.function : m_blockLookup.FindBlockAt(pc)->WebEntry();
-+		func(&m_context);
++		if(entry.function && entry.address == pc)
++		{
++			const int before = state.cycleQuota;
++			entry.function(&m_context);
++			if constexpr(profile) grouped += before - state.cycleQuota;
++		}
++		else m_blockLookup.FindBlockAt(pc)->WebEntry()(&m_context);
 +	}
-+	state.nHasException &= ~MIPS_EXCEPTION_STATUS_QUOTADONE;
-+	return state.cycleQuota;
++	if constexpr(profile)
++	{
++		webEeCycles.fetch_add(initial - state.cycleQuota, std::memory_order_relaxed);
++		webGroupedCycles.fetch_add(grouped, std::memory_order_relaxed);
++	}
 +}
 +
 +void CEeExecutor::ResetGroups()
 +{
 +	m_generation++;
 +	for(auto& entry : m_entries) entry = {};
++	std::fill_n(m_candidates, 4096, 0U);
 +	m_groups.clear();
 +	webActiveGroups.store(0, std::memory_order_relaxed);
 +}
 +
 +void CEeExecutor::SampleGroup()
 +{
-+	// Record only already translated user code. A miss, reset or self-
-+	// modifying code returns control to the regular block lookup.
++	// Detect both tight loops and paths repeatedly visited across frames.
++	// A long trace may contain more blocks than fit in one module. Accept
++	// its useful prefix and leave the rest for a future sample.
 +	const auto generation = m_generation;
-+	CBasicBlock* seen[96];
++	const auto first = m_context.m_State.nPC & m_addressMask;
++	const auto& hint = m_entries[EntryIndex(first)];
++	if(hint.function && hint.address == first) return;
++	auto head = m_blockLookup.FindBlockAt(first);
++	if(head->webBody.expired()) return;
++	auto& candidate = m_candidates[EntryIndex(first) & 4095];
++	// Address is 4-byte aligned. Store a saturating 2-bit hit count.
++	unsigned visits = ((candidate & ~3U) == first) ? std::min(3U, (candidate & 3) + 1) : 1;
++	candidate = first | visits;
++	std::vector<CBasicBlock*> blocks;
++	blocks.reserve(48);
++	size_t size = 0;
 +	unsigned count = 0;
-+	while(count < 96 && !m_context.m_State.nHasException)
++	while(count < 192 && !m_context.m_State.nHasException)
 +	{
 +		const uint32 address = m_context.m_State.nPC & m_addressMask;
-+		if(m_entries[EntryIndex(address)].function && m_entries[EntryIndex(address)].address == address) break;
++		const auto& entry = m_entries[EntryIndex(address)];
++		if(entry.function && entry.address == address) break;
 +		auto block = m_blockLookup.FindBlockAt(address);
-+		if(!block->webBody) break;
-+		seen[count++] = block;
++		if(std::find(blocks.begin(), blocks.end(), block) == blocks.end())
++		{
++			auto body = block->webBody.lock();
++			if(!body || blocks.size() >= 48 || size + body->code.size() > 24576) break;
++			size += body->code.size();
++			blocks.push_back(block);
++		}
++		count++;
 +		block->Execute();
 +		if(generation != m_generation) return;
 +	}
-+	if(count < 18) return;
-+	std::vector<CBasicBlock*> blocks;
-+	size_t size = 0;
-+	for(unsigned i = 0; i < count; i++)
-+	{
-+		auto block = seen[i];
-+		if(std::find(blocks.begin(), blocks.end(), block) != blocks.end()) continue;
-+		blocks.push_back(block);
-+		size += block->webBody->code.size();
-+		if(blocks.size() > 24 || size > 24576) return;
-+	}
-+	if(blocks.size() >= 2 && blocks.size() * 3 <= count) BuildGroup(blocks);
++	if(blocks.size() < 2) return;
++	if((count >= 18 && blocks.size() * 3 <= count) || (visits >= 3 && count >= 6))
++		BuildGroup(blocks);
 +}
 +
 +void CEeExecutor::BuildGroup(const std::vector<CBasicBlock*>& blocks)
@@ -246,16 +358,20 @@
 +	const uint8 count = static_cast<uint8>(blocks.size());
 +	// Find a collision-free table for this group. Nonmember PCs still
 +	// have to pass the full equality check in the selected arm.
-+	uint8 slots[64];
++	// Increase the table only for wide paths. Keep the compact table
++	// for small loops and retain a full PC check in every target.
++	const unsigned shift = count > 20 ? 24 : 26;
++	const unsigned slotCount = 1U << (32 - shift);
++	uint8 slots[256];
 +	uint32 hash = 0;
 +	for(unsigned trial = 0; trial < 64; trial++)
 +	{
 +		hash = 0x9e3779b1U + trial * 0x27220a96U;
-+		std::fill_n(slots, 64, count + 1);
++		std::fill_n(slots, slotCount, count + 1);
 +		bool collision = false;
 +		for(uint8 i = 0; i < count; i++)
 +		{
-+			auto& slot = slots[(blocks[i]->GetBeginAddress() * hash) >> 26];
++			auto& slot = slots[(blocks[i]->GetBeginAddress() * hash) >> shift];
 +			if(slot != count + 1) { collision = true; break; }
 +			slot = i;
 +		}
@@ -269,7 +385,9 @@
 +	std::vector<Builder::FUNCTION> functions;
 +	for(auto* block : blocks)
 +	{
-+		auto& body = functions.emplace_back(*block->webBody);
++		auto saved = block->webBody.lock();
++		if(!saved) return;
++		auto& body = functions.emplace_back(*saved);
 +		for(const auto& [offset, ptr] : body.calls)
 +		{
 +			if(!helpers.count(ptr))
@@ -289,8 +407,39 @@
 +		}
 +	}
 +
++	// Emit one Wasm loop, so even WebKit's baseline tier can execute these
++	// short branches without crossing a function boundary. Scratch locals
++	// are assigned before use by the JIT and shared by type. Local 0 is
++	// always the context. Use a dedicated i32 for the masked dispatch PC.
 +	Builder::FUNCTION dispatch;
-+	dispatch.localI32Count = 1;
++	for(const auto& body : functions)
++	{
++		dispatch.localI32Count = std::max(dispatch.localI32Count, body.localI32Count);
++		dispatch.localI64Count = std::max(dispatch.localI64Count, body.localI64Count);
++		dispatch.localF32Count = std::max(dispatch.localF32Count, body.localF32Count);
++		dispatch.localV128Count = std::max(dispatch.localV128Count, body.localV128Count);
++	}
++	const uint32 pcIndex = ++dispatch.localI32Count;
++	if(pcIndex + dispatch.localI64Count + dispatch.localF32Count + dispatch.localV128Count >= 128) return;
++	for(auto& body : functions)
++	{
++		if(body.code.empty() || body.code.back() != 0x0B) return;
++		body.code.pop_back(); // remove only the function's final end
++		for(auto offset : body.typedLocals)
++		{
++			if(offset >= body.code.size()) return;
++			auto& operand = body.code[offset];
++			if(operand <= body.localI32Count || (operand & 0x80)) return;
++			uint32 index = operand - body.localI32Count;
++			if(index > body.localI64Count)
++			{
++				if(index > body.localI64Count + body.localF32Count)
++					index += dispatch.localF32Count - body.localF32Count;
++				index += dispatch.localI64Count - body.localI64Count;
++			}
++			operand = index + dispatch.localI32Count;
++		}
++	}
 +	Framework::CMemStream code;
 +	auto op = [&](uint8 byte) { code.Write8(byte); };
 +	auto literal = [&](uint32 value) {
@@ -303,36 +452,48 @@
 +		Builder::WriteULeb128(code, offset);
 +	};
 +
++	auto nextPC = [&]() {
++		load(offsetof(CMIPS, m_State.nPC));
++		literal(m_addressMask);
++		op(0x71); op(0x22); op(pcIndex); // and, local.tee pc
++	};
 +	op(0x03); op(0x40); // loop
-+	load(offsetof(CMIPS, m_State.nHasException));
-+	literal(reinterpret_cast<uintptr_t>(&m_generation));
-+	op(0x28); op(2); op(0);
-+	literal(m_generation);
-+	op(0x47); op(0x72); // exception | (generation != expected)
-+	op(0x0D); op(1);   // br_if return
 +	for(unsigned i = 0; i < count; i++) { op(0x02); op(0x40); }
-+	load(offsetof(CMIPS, m_State.nPC));
-+	literal(m_addressMask);
-+	op(0x71); op(0x22); op(1); // and, local.tee pc
++	nextPC();
 +	literal(hash); op(0x6C);
-+	literal(26); op(0x76);     // unsigned shift
-+	op(0x0E); op(64);
-+	for(auto slot : slots) op(slot);
++	literal(shift); op(0x76); // unsigned shift
++	op(0x0E); Builder::WriteULeb128(code, slotCount);
++	for(unsigned j = 0; j < slotCount; j++) op(slots[j]);
 +	op(count + 1);
 +	for(uint8 i = 0; i < count; i++)
 +	{
 +		op(0x0B);
-+		op(0x20); op(1);
++		op(0x20); op(pcIndex);
 +		literal(blocks[i]->GetBeginAddress());
 +		op(0x47); op(0x0D); op(count - i); // unknown pc -> return
-+		op(0x20); op(0);
-+		op(0x10); op(helpers.size() + 1 + i); // local call
-+		op(0x0C); op(count - i - 1); // back to loop
++		code.Write(functions[i].code.data(), functions[i].code.size());
++		// Check the original cycle, exception and invalidation guards
++		// before following any edge, including the common fall-through.
++		load(offsetof(CMIPS, m_State.nHasException));
++		literal(reinterpret_cast<uintptr_t>(&m_generation));
++		op(0x28); op(2); op(0);
++		literal(m_generation);
++		op(0x47); op(0x72);
++		op(0x0D); op(count - i);
++		if(i + 1 < count)
++		{
++			nextPC();
++			literal(blocks[i + 1]->GetBeginAddress());
++			op(0x47); op(0x0D); op(count - i - 1);
++		}
++		else
++		{
++			op(0x0C); op(0);
++		}
 +	}
 +	op(0x0B); op(0x0B);
 +	dispatch.code.assign(code.GetBuffer(), code.GetBuffer() + code.GetSize());
 +	module.AddFunction(std::move(dispatch));
-+	for(auto& body : functions) module.AddFunction(std::move(body));
 +	Framework::CMemStream bytes;
 +	module.WriteModule(bytes);
 +	if(bytes.GetSize() > 2 * 1024 * 1024 - m_compiledBytes)
@@ -359,16 +520,27 @@
 +}
 --- a/Source/ee/EeExecutor.h
 +++ b/Source/ee/EeExecutor.h
-@@ -37,0 +38 @@
+@@ -14,0 +15 @@
++#include <deque>
+@@ -37,0 +39 @@
 +	int Execute(int) override;
-@@ -43,0 +45,16 @@
+@@ -43,0 +46,25 @@
 +	// Direct-mapped group entry points are only hints. Always check the PC.
 +	struct WebEntry
 +	{
 +		uint32 address = MIPS_INVALID_PC;
 +		CBasicBlock::Entry function = nullptr;
 +	};
-+	WebEntry m_entries[4096];
++	WebEntry m_entries[8192];
++	struct Retained
++	{
++		std::shared_ptr<const CWasmModuleBuilder::FUNCTION> body;
++		size_t bytes;
++	};
++	std::deque<Retained> m_recent;
++	size_t m_retained = 0;
++	uint32 m_candidates[4096] = {};
++	template<bool profile> void RunBlocks();
 +	uint32 m_generation = 0;
 +	uint32 m_sample = 0;
 +	size_t m_compiledBytes = 0;
@@ -376,7 +548,7 @@
 +	void SampleGroup();
 +	void ResetGroups();
 +	void BuildGroup(const std::vector<CBasicBlock*>&);
-+	static uint32 EntryIndex(uint32 pc) { return ((pc >> 2) ^ (pc >> 14)) & 4095; }
++	static uint32 EntryIndex(uint32 pc) { return ((pc >> 2) ^ (pc >> 15)) & 8191; }
 +
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 +++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
@@ -781,15 +953,24 @@
 +			bool IsStationary() const;
 --- a/Source/ui_js/Main.cpp
 +++ b/Source/ui_js/Main.cpp
-@@ -13,0 +14 @@
+@@ -13,0 +14,2 @@
 +extern std::atomic<int> webActiveGroups;
-@@ -20 +21 @@
++extern std::atomic<uint32> webWorkMicros, webFrameCount, webOverBudget, webEeCycles, webGroupedCycles;
+@@ -20 +22 @@
 -	printf("Play! c15873b5 - Web Arcade GS 1\r\n");
-+	printf("Play! c15873b5 - Web Arcade iOS 1\r\n");
-@@ -137,0 +139 @@
++	printf("Play! c15873b5 - Web Arcade iOS 2\r\n");
+@@ -137,0 +140,8 @@
 +int getWebGroups() { return webActiveGroups.load(std::memory_order_relaxed); }
-@@ -152,0 +155 @@
++// Only polled at the boundaries of the optional three-second FPS window.
++unsigned int getWebMetric(unsigned int index)
++{
++	static const std::atomic<uint32>* counters[] = {
++	    &webWorkMicros, &webFrameCount, &webOverBudget, &webEeCycles, &webGroupedCycles};
++	return index < 5 ? counters[index]->load(std::memory_order_relaxed) : 0;
++}
+@@ -152,0 +163,2 @@
 +	function("getWebGroups", &getWebGroups);
++	function("getWebMetric", &getWebMetric);
 --- a/deps/CodeGen/include/Jitter_CodeGen_Wasm.h
 +++ b/deps/CodeGen/include/Jitter_CodeGen_Wasm.h
 @@ -7 +7 @@
@@ -797,7 +978,9 @@
 +#include "WasmModuleBuilder.h"
 @@ -30,0 +31 @@
 +		CWasmModuleBuilder::FUNCTION lastBody;
-@@ -237,0 +239 @@
+@@ -74,0 +76 @@
++		void WriteTemporaryIndex(uint32 index);
+@@ -237,0 +240 @@
 +		std::map<uintptr_t, uint32> m_functionImports;
 --- a/deps/CodeGen/include/MemoryFunction.h
 +++ b/deps/CodeGen/include/MemoryFunction.h
@@ -818,17 +1001,20 @@
 @@ -4,0 +5,2 @@
 +#include <string>
 +#include <utility>
-@@ -19,0 +22,2 @@
+@@ -19,0 +22,5 @@
++		// Offsets of non-i32 temporary operands needing rebasing when
++		// combining blocks that have different numbers of locals.
++		std::vector<uint16> typedLocals;
 +		// Byte offsets of local helper indices and the corresponding helper.
 +		std::vector<std::pair<uint32, uintptr_t>> calls;
-@@ -31,0 +36 @@
+@@ -31,0 +39 @@
 +	uint32 AddFunctionImport(uint32, uint32);
-@@ -32,0 +38 @@
+@@ -32,0 +41 @@
 +	FUNCTION TakeBody() { return std::move(m_functions.front()); }
-@@ -36,0 +43,2 @@
+@@ -36,0 +46,2 @@
 +	static uint32 BodySize(const FUNCTION&);
 +	static void WriteBody(Framework::CStream&, const FUNCTION&);
-@@ -38,0 +47,6 @@
+@@ -38,0 +50,6 @@
 +	struct FUNCTION_IMPORT
 +	{
 +		std::string name;
@@ -837,6 +1023,15 @@
 +	std::vector<FUNCTION_IMPORT> m_functionImports;
 --- a/deps/CodeGen/src/Jitter_CodeGen_Wasm.cpp
 +++ b/deps/CodeGen/src/Jitter_CodeGen_Wasm.cpp
+@@ -49 +49 @@
+-	CWasmModuleBuilder::WriteULeb128(m_functionStream, localIdx);
++	WriteTemporaryIndex(localIdx);
+@@ -86 +86 @@
+-	CWasmModuleBuilder::WriteULeb128(m_functionStream, localIdx);
++	WriteTemporaryIndex(localIdx);
+@@ -137 +137 @@
+-	{ OP_SELECT,         MATCH_VARIABLE,       MATCH_VARIABLE,       MATCH_ANY,           MATCH_ANY,      &CCodeGen_Wasm::Emit_Select_VarVarAnyAny                    },
++	{ OP_SELECT,         MATCH_VARIABLE,       MATCH_ANY32,          MATCH_ANY,           MATCH_ANY,      &CCodeGen_Wasm::Emit_Select_VarVarAnyAny                    },
 @@ -174,11 +174,2 @@
 -	if(Module.codeGenImportTable === undefined) {
 -		out("Creating import table...");
@@ -851,27 +1046,49 @@
 -	return fctId;
 +	if(!Module.codeGenHelpers) Module.codeGenHelpers = [];
 +	return Module.codeGenHelpers.push(getWasmTableEntry(functionPtr)) - 1;
-@@ -253,0 +245,2 @@
+@@ -253,0 +245,3 @@
 +	m_functionImports.clear();
 +	lastBody.calls.clear();
-@@ -305 +298 @@
++	lastBody.typedLocals.clear();
+@@ -305 +299 @@
 -	CWasmModuleBuilder::FUNCTION function;
 +	auto& function = lastBody;
-@@ -313,0 +307 @@
+@@ -313,0 +308 @@
 +	lastBody = moduleBuilder.TakeBody();
-@@ -521 +515 @@
+@@ -521 +516 @@
 -		if(statement.op != OP_CALL) continue;
 +		if((statement.op != OP_CALL) && (statement.op != OP_EXTERNJMP)) continue;
-@@ -531,2 +525,3 @@
+@@ -531,2 +526,3 @@
 -		auto signatureIterator = m_signatures.find(fctInfo->signature);
 -		if(signatureIterator == std::end(m_signatures))
 +		auto functionPtr = src1->m_valueLow;
 +		if(m_functionImports.count(functionPtr)) continue;
 +		if(!m_signatures.count(fctInfo->signature))
-@@ -535,0 +531,2 @@
+@@ -535,0 +532,2 @@
 +		auto index = moduleBuilder.AddFunctionImport(fctInfo->id, m_signatures.at(fctInfo->signature));
 +		m_functionImports.emplace(functionPtr, index);
-@@ -1086,11 +1083,3 @@
+@@ -654,0 +653,8 @@
++void CCodeGen_Wasm::WriteTemporaryIndex(uint32 index)
++{
++	// Long bodies are never candidates for inlining.
++	if(index > m_localI32Count && m_functionStream.GetSize() < 4096)
++		lastBody.typedLocals.push_back(static_cast<uint16>(m_functionStream.GetSize()));
++	CWasmModuleBuilder::WriteULeb128(m_functionStream, index);
++}
++
+@@ -698 +704 @@
+-	CWasmModuleBuilder::WriteULeb128(m_functionStream, localIdx);
++	WriteTemporaryIndex(localIdx);
+@@ -708 +714 @@
+-	CWasmModuleBuilder::WriteULeb128(m_functionStream, localIdx);
++	WriteTemporaryIndex(localIdx);
+@@ -718 +724 @@
+-	CWasmModuleBuilder::WriteULeb128(m_functionStream, localIdx);
++	WriteTemporaryIndex(localIdx);
+@@ -728 +734 @@
+-	CWasmModuleBuilder::WriteULeb128(m_functionStream, localIdx);
++	WriteTemporaryIndex(localIdx);
+@@ -1086,11 +1092,3 @@
 -	auto fctInfo = CWasmFunctionRegistry::FindFunction(src1->m_valueLow);
 -	auto sigIdxIterator = m_signatures.find(fctInfo->signature);
 -	assert(sigIdxIterator != std::end(m_signatures));
@@ -886,10 +1103,10 @@
 +	m_functionStream.Write8(Wasm::INST_CALL);
 +	lastBody.calls.emplace_back(m_functionStream.GetSize(), src1->m_valueLow);
 +	CWasmModuleBuilder::WriteULeb128(m_functionStream, m_functionImports.at(src1->m_valueLow));
-@@ -1108 +1097 @@
+@@ -1108 +1106 @@
 -	//Implemented as a simple indirect call for now (which works fine if the caller returns immediately).
 +	//Implemented as a simple call for now (which works fine if the caller returns immediately).
-@@ -1118,11 +1107,3 @@
+@@ -1118,11 +1116,3 @@
 -	auto fctInfo = CWasmFunctionRegistry::FindFunction(src1->m_valueLow);
 -	auto sigIdxIterator = m_signatures.find(fctInfo->signature);
 -	assert(sigIdxIterator != std::end(m_signatures));
@@ -904,6 +1121,51 @@
 +	m_functionStream.Write8(Wasm::INST_CALL);
 +	lastBody.calls.emplace_back(m_functionStream.GetSize(), src1->m_valueLow);
 +	CWasmModuleBuilder::WriteULeb128(m_functionStream, m_functionImports.at(src1->m_valueLow));
+@@ -1340 +1330 @@
+-	CWasmModuleBuilder::WriteULeb128(m_functionStream, localIdx);
++	WriteTemporaryIndex(localIdx);
+@@ -1357 +1347 @@
+-	CWasmModuleBuilder::WriteULeb128(m_functionStream, localIdx);
++	WriteTemporaryIndex(localIdx);
+--- a/deps/CodeGen/src/Jitter_CodeGen_Wasm_64.cpp
++++ b/deps/CodeGen/src/Jitter_CodeGen_Wasm_64.cpp
+@@ -58 +58 @@
+-	CWasmModuleBuilder::WriteULeb128(m_functionStream, localIdx);
++	WriteTemporaryIndex(localIdx);
+@@ -68 +68 @@
+-	CWasmModuleBuilder::WriteULeb128(m_functionStream, localIdx);
++	WriteTemporaryIndex(localIdx);
+--- a/deps/CodeGen/src/Jitter_CodeGen_Wasm_Fpu.cpp
++++ b/deps/CodeGen/src/Jitter_CodeGen_Wasm_Fpu.cpp
+@@ -53 +53 @@
+-	CWasmModuleBuilder::WriteULeb128(m_functionStream, localIdx);
++	WriteTemporaryIndex(localIdx);
+@@ -63 +63 @@
+-	CWasmModuleBuilder::WriteULeb128(m_functionStream, localIdx);
++	WriteTemporaryIndex(localIdx);
+--- a/deps/CodeGen/src/Jitter_CodeGen_Wasm_Md.cpp
++++ b/deps/CodeGen/src/Jitter_CodeGen_Wasm_Md.cpp
+@@ -117 +117 @@
+-	CWasmModuleBuilder::WriteULeb128(m_functionStream, localIdx);
++	WriteTemporaryIndex(localIdx);
+@@ -127 +127 @@
+-	CWasmModuleBuilder::WriteULeb128(m_functionStream, localIdx);
++	WriteTemporaryIndex(localIdx);
+@@ -826 +826 @@
+-		CWasmModuleBuilder::WriteULeb128(m_functionStream, localIdx + part);
++		WriteTemporaryIndex(localIdx + part);
+@@ -897 +897 @@
+-	CWasmModuleBuilder::WriteULeb128(m_functionStream, localIdx + 0);
++	WriteTemporaryIndex(localIdx + 0);
+@@ -900 +900 @@
+-	CWasmModuleBuilder::WriteULeb128(m_functionStream, localIdx + 1);
++	WriteTemporaryIndex(localIdx + 1);
+@@ -921 +921 @@
+-	CWasmModuleBuilder::WriteULeb128(m_functionStream, localIdx + 1);
++	WriteTemporaryIndex(localIdx + 1);
+@@ -924 +924 @@
+-	CWasmModuleBuilder::WriteULeb128(m_functionStream, localIdx + 0);
++	WriteTemporaryIndex(localIdx + 0);
 --- a/deps/CodeGen/src/MemoryFunction.cpp
 +++ b/deps/CodeGen/src/MemoryFunction.cpp
 @@ -48,12 +48,13 @@

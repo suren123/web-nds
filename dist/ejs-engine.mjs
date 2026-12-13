@@ -1,7 +1,7 @@
 // Headless EmulatorJS 4.2.3. Use its GameManager, core settings and RetroArch
 // runtime, with our own player, single source of saves, controls and audio focus.
-import {getEJSAssets} from './ejs-assets.mjs?v=0.0.1-pwa28';
-import {SYSTEMS,inputMap,fileExtension} from './systems.mjs?v=0.0.1-pwa28';
+import {getEJSAssets} from './ejs-assets.mjs?v=0.0.1-pwa29';
+import {SYSTEMS,inputMap,fileExtension} from './systems.mjs?v=0.0.1-pwa29';
 
 function scriptURL(bytes){
  return URL.createObjectURL(new Blob([bytes],{type:'text/javascript'}));

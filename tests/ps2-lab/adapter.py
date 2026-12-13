@@ -78,7 +78,7 @@ window.boot = async (ext,ps2Mode='standard')=>{
 };
 window.files={};
 for(const ext of ['elf','iso']){
- files[ext]=new File([await(await fetch('lab.'+ext)).blob()],'lab.'+ext);
+ files[ext]=new File([await(await fetch('lab.'+ext,{cache:'no-store'})).blob()],'lab.'+ext);
 }
 </script>
 """
@@ -155,15 +155,17 @@ IPHONE_UA = """Object.defineProperty(navigator, 'userAgent', {value:
 });"""
 
 
-def benchmark(page, folder, seconds, graphics=False, ios=False):
+def benchmark(page, folder, seconds, graphics=False, ios=False, wide=False):
     # Exercise both direct memory access and the path through a Wasm helper.
     # This synthetic loop does not measure any particular commercial game.
     workloads = ['graphics'] if graphics else ['base', 'LWL']
     modes = ['standard', 'mobile', 'ee75', 'gs', 'gs75']
     if ios:
-        workloads, modes = ['mixed'], ['gs', 'ios']
+        workloads, modes = ['wide' if wide else 'mixed'], ['gs', 'ios']
     for workload in workloads:
-        if workload == 'mixed':
+        if workload == 'wide':
+            data = build_cpu_elf(118, True, 18, wide=True)
+        elif workload == 'mixed':
             data = build_cpu_elf(112, True, 18)
         else:
             data = build_graphics_elf() if graphics else build_elf()
@@ -171,10 +173,11 @@ def benchmark(page, folder, seconds, graphics=False, ios=False):
             # Fill the delay slot of the loop with LWL $13,3($10).
             offset = data.index(pack('<II', 0x1580FFFE, 0))
             pack_into('<I', data, offset + 4, 0x894D0003)
-        (folder / 'lab.iso').write_bytes(build_iso(data))
+        iso_size = (folder / 'lab.iso').write_bytes(build_iso(data))
         for mode in modes + modes[::-1]:
             page.reload()
             page.wait_for_function('window.files?.iso?.size>1024')
+            assert page.evaluate('files.iso.size') == iso_size
             if ios:
                 page.evaluate(IPHONE_UA)
             page.evaluate("mode=>boot('iso',mode)", mode)
@@ -198,8 +201,14 @@ def benchmark(page, folder, seconds, graphics=False, ios=False):
             })""", seconds * 1000)
             print(workload, mode, rates, flush=True)
             assert rates['gs'] > 0 and rates['observed'] > 0
+            if ios and seconds > 3:
+                assert abs(rates['stats']['draws'] - 289) < 8, 'Expected the mixed graphics workload'
             if mode == 'ios':
                 assert page.evaluate('engine.module.getWebGroups()>0')
+                if seconds > 3:
+                    assert rates['stats']['workMs'] > 0
+                    assert 0 < rates['stats']['groupCoverage'] <= 100
+                    assert 0 <= rates['stats']['overBudget'] <= 100
             assert not page.evaluate('errors')
             page.evaluate('engine.stop()')
     (folder / 'lab.iso').write_bytes(build_iso(build_elf()))
@@ -224,9 +233,10 @@ def exercise(context, url, folder):
     page.wait_for_function('window.files?.iso?.size>1024')
     assert page.evaluate("crossOriginIsolated && typeof SharedArrayBuffer==='function'")
     graphics = os.environ.get('BENCHMARK_GRAPHICS') == '1'
-    ios = os.environ.get('BENCHMARK_IOS') == '1'
+    wide = os.environ.get('BENCHMARK_WIDE') == '1'
+    ios = wide or os.environ.get('BENCHMARK_IOS') == '1'
     if seconds := int(os.environ.get('BENCHMARK_SECONDS', '5' if graphics or ios else '0')):
-        benchmark(page, folder, seconds, graphics, ios)
+        benchmark(page, folder, seconds, graphics, ios, wide)
     check_frames(page, 'elf')
     pressed = page.evaluate("""()=>{
         const keys = [];
@@ -302,21 +312,44 @@ def exercise(context, url, folder):
     page.evaluate('engine.stop()')
     # Force repeated EE branches, function calls, FPU work and VBlank waits.
     # Verify the actual optimized code path and then the cached reboot.
-    (folder / 'particles.iso').write_bytes(build_iso(build_cpu_elf(52, True, verify=True)))
     page.evaluate(IPHONE_UA)
-    page.evaluate("""async ()=>{
-        const response=await fetch('particles.iso');
-        files.iso=new File([await response.blob()],'particles.iso');
-    }""")
+
+    def select_iso(name):
+        page.evaluate("""async name=>{
+            const response=await fetch(name);
+            files.iso=new File([await response.blob()],name);
+        }""", name)
+
     for offline in [False, True]:
         if offline:
             shutil.rmtree(folder / 'play-ios')
+        name = 'wide.iso' if offline else 'particles.iso'
+        (folder / name).write_bytes(build_iso(build_cpu_elf(52, True, verify=True, wide=offline)))
+        select_iso(name)
         check_frames(page, 'iso', 'ios')
         page.wait_for_function('engine.module.getWebGroups()>0', timeout=10000)
+        page.wait_for_function('engine.module.getWebMetric(4)>0 && engine.module.getWebMetric(1)>5',
+                               timeout=10000)
         page.evaluate('engine.pause(); engine.resume(); engine.pause(); engine.resume()')
         check_pause(page)
         assert page.evaluate('async ()=>(await engine.readSave()).join()===saved.join()')
         page.evaluate('engine.stop()')
+    # Simulate an offline launch immediately after updating the app shell,
+    # with the previous version of the optional iOS core still in Cache Storage.
+    if previous := os.getenv('PLAY_IOS_PREVIOUS_DIR'):
+        shutil.copytree(previous, folder / 'old')
+        page.evaluate("""async ()=>{
+            await caches.delete('web-nds-play:/play-ios/:c15873b5-ios2');
+            const cache=await caches.open('web-nds-play:/play-ios/:c15873b5-ios1');
+            for(const name of ['Play.js','Play.wasm'])
+                await cache.put(new URL('play-ios/'+name,location),await fetch('old/'+name));
+        }""")
+        select_iso('graphics.iso')
+        check_frames(page, 'iso', 'ios')
+        assert page.evaluate('engine.module.getWebMetric===undefined && !!engine.module.getWebGroups')
+        assert page.evaluate('async ()=>(await engine.readSave()).join()===saved.join()')
+        page.evaluate('engine.stop()')
+        print('Verified offline iOS fallback with previous cached core')
     assert not page.evaluate('errors') and not errors, errors
     print("Play! input, mute, pause, resume, card roundtrip and offline restart passed")
 
