@@ -5,7 +5,7 @@ import {moveToCircle} from '../dist/editor.mjs';
 import {defaultLayout, applyOpacity, validState} from '../dist/layout.mjs';
 import {dbGet, dbPut, romIdentity, legacyRomIdentity} from '../dist/storage.mjs';
 import {
- GAME_ID, defaultLayoutKey, getDefaultLayout, getGameFile, getGameLayout, getGameSave, getGameSnapshot,
+ GAME_ID, getGame, putPS2Mode, defaultLayoutKey, getDefaultLayout, getGameFile, getGameLayout, getGameSave, getGameSnapshot,
  importGame, listGames, putDefaultLayout, putGameLayout, putGameSnapshot, removeGameROM,
  saveFilename, snapshotKey, systemForId, validateSave,
 } from '../dist/library.mjs';
@@ -170,6 +170,17 @@ iso.set(encode('SYSTEM.CNF'),root+33);
 await assert.rejects(identifyGame(content(iso,'iso')));
 iso.set(encode('BOOT2 = cdrom0:\\TEST.ELF;1'),20*sector);
 assert.equal(await identifyGame(content(iso,'iso')),'ps2');
+const ps2 = await importGame(content(iso,'iso'),nds);
+assert.throws(()=>putPS2Mode(left.id,'mobile'));
+assert.throws(()=>putPS2Mode(ps2.id,'invalid'));
+await putPS2Mode(ps2.id,'mobile');
+assert.equal((await getGame(ps2.id)).ps2Mode,'mobile');
+const otherPS2 = await importGame(content(program,'elf'),nds);
+assert.equal((await getGame(otherPS2.id)).ps2Mode,undefined);
+await removeGameROM(ps2.id);
+assert.equal((await importGame(content(iso,'iso'),nds)).ps2Mode,'mobile');
+await putPS2Mode(ps2.id,'standard');
+assert.equal((await getGame(ps2.id)).ps2Mode,'standard');
 index.setUint32(16*sector+166,0xffffffff,true);
 await assert.rejects(identifyGame(content(iso,'iso')));
 console.log('PASS ISO, PBP and ELF platform routing, 3DS and NRO signatures, modern save isolation');

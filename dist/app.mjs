@@ -1,17 +1,17 @@
-import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa25';
-import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa25';
-import {installViewport} from './viewport.mjs?v=0.0.1-pwa25';
-import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,addCircle,moveToCircle,setTopKey,pausePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa25';
-import {SYSTEMS,systemOf,gameFileTypes} from './systems.mjs?v=0.0.1-pwa25';
-import {EJSEngine} from './ejs-engine.mjs?v=0.0.1-pwa25';
-import {SwitchEngine,switchAvailable} from './switch-engine.mjs?v=0.0.1-pwa25';
-import {PSPEngine} from './psp-engine.mjs?v=0.0.1-pwa25';
-import {PlayEngine} from './play-engine.mjs?v=0.0.1-pwa25';
-import {ThreeEngine} from './three-engine.mjs?v=0.0.1-pwa25';
-import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa25';
-import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa25';
-import {saveFilename,validateSave,migrateLibrary,listGames,importGame,getGame,getGameFile,removeGameROM,markPlayed,putGameRenderScale,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave,getGameSnapshot,putGameSnapshot,snapshotEntry,snapshotKey} from './library.mjs?v=0.0.1-pwa25';
-import {W,H,playLayout,stickAxes,dualScreen,swapScreens,setBottomHidden,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,defaultLayout as factoryLayout,assignable,keyLabel,screenRatio,isShoulder,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa25';
+import {installDataManager} from './data-manager.mjs?v=0.0.1-pwa26';
+import {FrameMeter} from './frame-meter.mjs?v=0.0.1-pwa26';
+import {installViewport} from './viewport.mjs?v=0.0.1-pwa26';
+import {objectFor,geometry,snapPosition,alignControls,arrangeEight,placeAddedControls,addCircle,moveToCircle,setTopKey,pausePosition,hitForEdit} from './editor.mjs?v=0.0.1-pwa26';
+import {SYSTEMS,systemOf,gameFileTypes} from './systems.mjs?v=0.0.1-pwa26';
+import {EJSEngine} from './ejs-engine.mjs?v=0.0.1-pwa26';
+import {SwitchEngine,switchAvailable} from './switch-engine.mjs?v=0.0.1-pwa26';
+import {PSPEngine} from './psp-engine.mjs?v=0.0.1-pwa26';
+import {PlayEngine} from './play-engine.mjs?v=0.0.1-pwa26';
+import {ThreeEngine} from './three-engine.mjs?v=0.0.1-pwa26';
+import {NDSEngine} from './emulator.mjs?v=0.0.1-pwa26';
+import {dbGet,dbPutMany} from './storage.mjs?v=0.0.1-pwa26';
+import {saveFilename,validateSave,migrateLibrary,listGames,importGame,getGame,getGameFile,removeGameROM,markPlayed,putGameRenderScale,putPS2Mode,getGameLayout,putGameLayout,getDefaultLayout,putDefaultLayout,getGameSave,getGameSnapshot,putGameSnapshot,snapshotEntry,snapshotKey} from './library.mjs?v=0.0.1-pwa26';
+import {W,H,playLayout,stickAxes,dualScreen,swapScreens,setBottomHidden,FLOATING_STICK_ZONE,DEFAULT,clone,rects,screens,expanded,contains,conflicts,hit,inputsAt,deltaMapping,validState,arrangeRows,applyOpacity,applySizes,defaultLayout as factoryLayout,assignable,keyLabel,screenRatio,isShoulder,isCustom,isCircle,normalizeGeometry} from './layout.mjs?v=0.0.1-pwa26';
 const $=s=>document.querySelector(s),board=$('#board'),STORAGE='court-touch-layout-v1',controlLayers=new Map();
 let ctx=board.getContext('2d');
 const playSurface=globalThis.getComputedStyle?.(board).getPropertyValue('--play-surface').trim()||'#173544';
@@ -375,9 +375,11 @@ $('#showFPS').checked=showFPS;$('#fpsOverlay').hidden=!showFPS;
 $('#showFPS').onchange=e=>{showFPS=e.target.checked;$('#fpsOverlay').hidden=!showFPS;try{localStorage.setItem('web-nds-show-fps',String(showFPS));}catch{toast('无法保存帧率开关设置');}};
 function draw(){
  if((view!=='editor'&&view!=='game')||isPortrait()){requestAnimationFrame(draw);return;}
- engine.presentFrame();
- const now=performance.now(),meter=frameMeter.sample(engine.framesReceived,now,engine.loaded&&engine.running);
- if(showFPS&&(now-lastMeterLabel>250||!engine.running)){const label=!engine.loaded?'FPS —':!engine.running?'已暂停':`FPS ${meter.fps??'—'}`;if($('#fpsOverlay').textContent!==label)$('#fpsOverlay').textContent=label;lastMeterLabel=now;}
+ if(showFPS||!(engine instanceof PlayEngine))engine.presentFrame();
+ if(showFPS){
+  const now=performance.now(),meter=frameMeter.sample(engine.framesReceived,now,engine.loaded&&engine.running);
+  if(now-lastMeterLabel>250||!engine.running){const label=!engine.loaded?'FPS —':!engine.running?'已暂停':`FPS ${meter.fps??'—'}`;if($('#fpsOverlay').textContent!==label)$('#fpsOverlay').textContent=label;lastMeterLabel=now;}
+ }
  // EmulatorJS owns its video surface. A static control layer can stay
  // composited across frames, including on 120 Hz displays.
  if(view==='game'&&engine.position&&!controlsDirty){requestAnimationFrame(draw);return;}
@@ -468,6 +470,7 @@ function refreshActions(){
  for(const id of ['chooseROM','importEmpty','recentROM','openSettings','homeBack','open','defaultLayout','restoreOriginalLayout','restoreSave','updateApp','importAll','exportAll','pauseControls','pauseLibrary','pauseExport','close'])$('#'+id).disabled=busy;
  $('#playGame').disabled=busy||!hasROM;
  $('#detailRenderScale').disabled=busy||!hasROM;
+ $('#ps2Mode').disabled=busy||!hasROM;
  $('#pauseRenderScale').disabled=busy||!engine.loaded;
  $('#forgetROM').disabled=busy||!hasROM;
  $('#resumeGame').disabled=busy||!engine.loaded;
@@ -605,6 +608,7 @@ function openDetail(game){
  $('#forgetROM').hidden=!game.hasROM;
  renderCover($('#detailCover'),game);
  showView('detail');
+ syncPS2Mode();
  syncRenderScale();
  refreshActions();
 }
@@ -624,6 +628,20 @@ function changeRenderScale(e){
 }
 $('#detailRenderScale').onchange=changeRenderScale;
 $('#pauseRenderScale').onchange=changeRenderScale;
+function syncPS2Mode(){
+ const ps2=systemOf(selectedGame)==='ps2';
+ $('#ps2ModeRow').hidden=!ps2;
+ $('#ps2Mode').value=selectedGame?.ps2Mode||'standard';
+ $('#ps2Hint').hidden=!ps2||selectedGame.ps2Mode!=='ee75';
+}
+$('#ps2Mode').onchange=e=>{
+ if(busy||systemOf(selectedGame)!=='ps2'){syncPS2Mode();return;}
+ const mode=e.target.value;
+ return runBusy(async()=>{
+  try{selectedGame=await putPS2Mode(selectedGame.id,mode);}
+  finally{syncPS2Mode();}
+ });
+};
 async function initializeLibrary(){
  defaultLayout=clone(state);
  $('#libraryStatus').textContent='正在打开游戏库…';
@@ -744,6 +762,7 @@ function resumeGame(){
  controlsDirty=true;
  if(view!=='game'||!engine.loaded||engine.running||isPortrait()||document.hidden||backgroundPaused)return;
  if($('#gameDialog').open||$('#rotateDialog').open)return;
+ frameMeter.reset();
  engine.resume(selectedGame?.renderScale);
 }
 function openPause(){
@@ -751,6 +770,8 @@ function openPause(){
  release();
  if(engine.running)engine.pause();
  $('#gameTitle').textContent=gameName({name:gameFile?.name});
+ const rates=showFPS&&engine instanceof PlayEngine&&engine.rates;
+ $('#ps2Rates').textContent=rates?`内核 ${rates.core} 帧/秒 · 画面 ${rates.visible} FPS`:'';
  $('#gameStatus').textContent=engine.faulted?'游戏已停止，请返回游戏库重新打开':backgroundSaveWarning;
  syncRenderScale();
  $('#pauseExport').hidden=!canRecoverSave;
@@ -911,6 +932,7 @@ async function beginPlay(game,restart){
    gameId=game.id;
    gameFile=file;
    const context={system:systemOf(game),saveId:gameId,gameName:game.name,renderScale:metadata?.renderScale};
+   if(context.system==='ps2')context.ps2Mode=metadata?.ps2Mode;
    if(context.system!=='nds'){
     $('#loadingTitle').textContent='正在启动 '+SYSTEMS[context.system].name;
     $('#coreStatus').textContent='';
@@ -1163,7 +1185,7 @@ document.addEventListener('visibilitychange',()=>{
  else returnFromBackground();
 });
 window.addEventListener('pageshow',e=>{if(e.persisted)returnFromBackground();});
-const BUILD='0.0.1-pwa25';
+const BUILD='0.0.1-pwa26';
 let swRegistration,allowUpdateReload=false;
 function askWorker(worker,message){return new Promise((resolve,reject)=>{if(!worker){reject(Error('离线服务尚未准备好'));return;}const channel=new MessageChannel(),timer=setTimeout(()=>{channel.port1.close();reject(Error('离线服务响应超时'));},30000);channel.port1.onmessage=({data})=>{clearTimeout(timer);channel.port1.close();resolve(data);};worker.postMessage(message,[channel.port2]);});}
 async function registration(){if(!('serviceWorker' in navigator))throw Error('此浏览器不支持离线缓存');return swRegistration||=await navigator.serviceWorker.register('sw.js',{updateViaCache:'none'});}

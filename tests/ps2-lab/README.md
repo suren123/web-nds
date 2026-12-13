@@ -24,3 +24,11 @@ WEBKIT=1 python3 -B tests/ps2-lab/adapter.py
 ```
 
 WebKit 测试需安装 Playwright WebKit。设置 `PLAY_ASSET_DIR` 可从本机包含 `Play.js` 和 `Play.wasm` 的目录复制内核至测试临时目录。默认调用 `scripts/prepare-play.py` 从上游下载。浏览器在每次运行前都校验两份文件。
+
+移动版取自 `dist/play-mobile/`。测试也会在移动版恢复原版写入的记忆卡，移除内核文件后离线启动 EE 75% 模式，验证输出尺寸和 WebGL 上下文设置。可用以下命令另测两种模拟负载。
+
+```sh
+WEBKIT=1 BENCHMARK_SECONDS=5 python3 -B tests/ps2-lab/adapter.py
+```
+
+每种负载都会先后正序、逆序运行三档模式，预热 1.8 秒后采样。`base` 运行默认绘制循环，`LWL` 在循环的分支延迟槽加入一条读取指令，反复触发 Wasm 辅助函数。`gs` 统计每秒内核 GS 计数增量，`observed` 统计浏览器每秒观察到的更新次数。LWL 是专门的压力测试，其提升比例不适用于一般游戏。EE 75% 每个模拟周期执行的指令数更少，需另行核对实际游戏动作、声音和计时。

@@ -69,6 +69,8 @@ def exercise(context, base, folder, served):
         loc('#' + button).click()
 
     def upload(name, system):
+        expect(loc('#chooseROM')).to_be_visible()
+        expect(loc('#chooseROM')).to_be_enabled()
         loc('#romFile').set_input_files(folder / name)
         expect(loc('#detailSystem')).to_contain_text(system)
         expect(loc('#detailScaleRow')).to_be_hidden()
@@ -108,13 +110,24 @@ def exercise(context, base, folder, served):
         page.goto(base)
         expect(loc('#importEmpty')).to_be_visible()
         assert not page.evaluate('crossOriginIsolated')
+        click('openSettings')
+        loc('#showFPS').check()
+        click('homeBack')
         upload('Color.iso', 'PS2')
+        expect(loc('#ps2Mode')).to_have_value('standard')
+        loc('#ps2Mode').select_option('ee75')
+        expect(loc('#ps2Hint')).to_be_visible()
+        loc('#ps2Mode').select_option('mobile')
+        expect(loc('#ps2Hint')).to_be_hidden()
+        expect(loc('#playGame')).to_be_enabled()
         with page.expect_navigation(timeout=65000) as nav:
             click('playGame')
         assert nav.value.from_service_worker
         print('Reload', page.evaluate('[crossOriginIsolated,typeof SharedArrayBuffer]'))
         running()
         expect(loc('.core-video')).to_have_count(1)
+        assert page.frame_locator('.core-video').locator('canvas').evaluate(
+            "el=>!el.getContext('webgl2').getContextAttributes().antialias")
         colors = set()
         for _ in range(10):
             rgb = Image.open(io.BytesIO(page.screenshot())).convert('RGB').getpixel((437, 200))
@@ -124,6 +137,12 @@ def exercise(context, base, folder, served):
                 break
             page.wait_for_timeout(200)
         assert len(colors) > 1, colors
+        page.wait_for_timeout(3400)
+        click('exitFocus')
+        expect(loc('#ps2Rates')).to_contain_text('帧/秒')
+        print('PS2', loc('#ps2Rates').inner_text())
+        click('resumeGame')
+        running()
         rotate()
         background()
         expect(loc('#saveSnapshot')).to_be_hidden()
@@ -132,9 +151,15 @@ def exercise(context, base, folder, served):
         click('exitFocus')
         expect(loc('#saveSnapshot')).to_be_hidden()
         back()
+        loc('.game-card').click()
+        expect(loc('#ps2Mode')).to_have_value('mobile')
+        loc('#ps2Mode').select_option('standard')
+        expect(loc('#homeBack')).to_be_enabled()
+        click('homeBack')
         print('PASS PS2 ISO, isolation reload, changing pixels, rotation, pause without snapshots')
 
         upload('Dual.3dsx', '3DS')
+        expect(loc('#ps2ModeRow')).to_be_hidden()
         click('playGame')
         running()
         check_dual()
@@ -142,6 +167,7 @@ def exercise(context, base, folder, served):
         rotate()
         check_dual()
         background()
+        expect(loc('#ps2Rates')).to_be_hidden()
         expect(loc('#saveSnapshot')).to_be_visible()
         page.wait_for_function('captures.length===1', timeout=35000)
         print('Background snapshot bytes', page.evaluate('captures[0]'))

@@ -63,14 +63,14 @@ PAGE = """
 import {PlayEngine,validatePlaySave} from './play-engine.mjs';
 window.validatePlaySave = validatePlaySave;
 window.errors = [];
-window.boot = async ext=>{
+window.boot = async (ext,ps2Mode='standard')=>{
  const engine=window.engine=new PlayEngine({
   container:document.body,
   onError:message=>errors.push(message),
   onSave:bytes=>window.saved=bytes
  });
  engine.sound();
- await engine.load(files[ext],window.saved,{system:'ps2'});
+ await engine.load(files[ext],window.saved,{system:'ps2',ps2Mode});
  engine.position({x:0,y:0,width:640,height:480},640,480);
  engine.resume();
 };
@@ -89,6 +89,7 @@ def prepare(folder):
     (folder / 'sw.js').write_text(WORKER)
     (folder / 'index.html').write_text(PAGE)
     shutil.copy(ROOT / 'dist/play-engine.mjs', folder)
+    shutil.copytree(ROOT / 'dist/play-mobile', folder / 'play-mobile')
     if 'PLAY_ASSET_DIR' in os.environ:
         shutil.copytree(os.environ['PLAY_ASSET_DIR'], folder / 'play')
     else:
@@ -96,9 +97,15 @@ def prepare(folder):
                         '--output', str(folder / 'play')], check=True)
 
 
-def check_frames(page, ext):
-    page.evaluate('ext=>boot(ext)', ext)
+def check_frames(page, ext, mode='standard'):
+    page.evaluate('args=>boot(...args)', [ext, mode])
     page.wait_for_function("engine.module.getFrames()>3", timeout=15000)
+    if mode != 'standard':
+        assert page.evaluate("""()=>{
+            const gl=engine.canvas.getContext('webgl2'), attrs=gl.getContextAttributes();
+            return gl.drawingBufferWidth===640 && gl.drawingBufferHeight===480 &&
+                   !attrs.antialias && !attrs.depth;
+        }""")
     colors = []
     for _ in range(10):
         frame = Image.open(BytesIO(page.screenshot()))
@@ -108,12 +115,48 @@ def check_frames(page, ext):
         if len(set(colors)) >= 2:
             break
         page.wait_for_timeout(200)
-    print(ext, "center pixels:", colors)
+    print(mode, ext, "center pixels:", colors)
     assert len(set(colors)) >= 2, "Expected two distinct frames"
 
 
-def exercise(browser, url, folder):
-    page = browser.new_page(viewport={'width': 640, 'height': 480})
+def benchmark(page, folder, seconds):
+    # Exercise both direct memory access and the path through a Wasm helper.
+    # This synthetic loop does not measure any particular commercial game.
+    for stress in [False, True]:
+        data = bytearray(build_elf())
+        if stress:
+            # Fill the delay slot of the loop with LWL $13,3($10).
+            offset = data.index(pack('<II', 0x1580FFFE, 0))
+            pack_into('<I', data, offset + 4, 0x894D0003)
+        (folder / 'lab.iso').write_bytes(build_iso(data))
+        for mode in ['standard', 'mobile', 'ee75', 'ee75', 'mobile', 'standard']:
+            page.reload()
+            page.wait_for_function('window.files?.iso?.size>1024')
+            page.evaluate("mode=>boot('iso',mode)", mode)
+            page.wait_for_timeout(1800)
+            rates = page.evaluate("""ms=>new Promise(resolve=>{
+                const start=performance.now(), first=engine.module.getFrames();
+                let previous=first,changes=0;
+                function sample(){
+                    const now=performance.now(), ticks=engine.module.getFrames();
+                    if(ticks!==previous)changes++;
+                    previous=ticks;
+                    if(now-start<ms)return requestAnimationFrame(sample);
+                    const scale=1000/(now-start);
+                    resolve({gs:(ticks-first)*scale,observed:changes*scale});
+                }
+                requestAnimationFrame(sample);
+            })""", seconds * 1000)
+            print('LWL' if stress else 'base', mode, rates, flush=True)
+            assert not page.evaluate('errors')
+            page.evaluate('engine.stop()')
+    (folder / 'lab.iso').write_bytes(build_iso(build_elf()))
+    page.reload()
+    page.wait_for_function('window.files?.iso && files.elf')
+
+
+def exercise(context, url, folder):
+    page = context.new_page()
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.goto(url)
@@ -124,6 +167,8 @@ def exercise(browser, url, folder):
     }""")
     page.reload()
     assert page.evaluate("crossOriginIsolated && typeof SharedArrayBuffer==='function'")
+    if seconds := int(os.environ.get('BENCHMARK_SECONDS', '0')):
+        benchmark(page, folder, seconds)
     check_frames(page, 'elf')
     pressed = page.evaluate("""()=>{
         const keys = [];
@@ -169,22 +214,33 @@ def exercise(browser, url, folder):
             &&(await engine.readSave()).join()===saved.join();
     }""")
     page.evaluate('engine.stop()')
+    # Load the same cards in the alternate core, then reuse its cache offline.
+    for mode in ['mobile', 'ee75']:
+        check_frames(page, 'iso', mode)
+        assert page.evaluate('async ()=>(await engine.readSave()).join()===saved.join()')
+        page.evaluate('engine.stop()')
+        if mode == 'mobile':
+            shutil.rmtree(folder / 'play-mobile')
     assert not page.evaluate('errors') and not errors, errors
     print("Play! input, mute, pause, resume, card roundtrip and offline restart passed")
 
 
 if __name__ == '__main__':
-    with TemporaryDirectory() as tmp:
+    with TemporaryDirectory() as tmp, TemporaryDirectory() as profile:
         directory = Path(tmp)
         prepare(directory)
         handler = partial(SimpleHTTPRequestHandler, directory=tmp)
         with ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_playwright() as pw:
             Thread(target=server.serve_forever, daemon=True).start()
-            browser = pw.webkit.launch() if os.getenv('WEBKIT') else pw.chromium.launch(
-                executable_path='/usr/bin/chromium',
-                args=['--use-angle=swiftshader', '--enable-unsafe-swiftshader'])
+            # Offline restarts need persistent Cache Storage. WebKit private
+            # contexts may discard caches on repeated navigation.
+            webkit = os.getenv('WEBKIT')
+            browser = pw.webkit if webkit else pw.chromium
+            options = {} if webkit else dict(executable_path='/usr/bin/chromium',
+                                              args=['--use-angle=swiftshader', '--enable-unsafe-swiftshader'])
+            context = browser.launch_persistent_context(profile, viewport={'width':640, 'height':480}, **options)
             try:
-                exercise(browser, f'http://127.0.0.1:{server.server_port}/', directory)
+                exercise(context, f'http://127.0.0.1:{server.server_port}/', directory)
             finally:
-                browser.close()
+                context.close()
                 server.shutdown()

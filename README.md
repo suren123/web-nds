@@ -38,6 +38,14 @@ PSP、PS2 只能从游戏内存档重新启动，不提供即时快照。3DS 支
 
 ## 性能与测试
 
+PS2 游戏详情里的「运行模式」按游戏保存在本机。切换前请在游戏里保存，返回游戏库后选择模式并重新启动。三个模式共用这款游戏的记忆卡，原版与移动版首次使用时各自需要联网下载一次。
+
+- 「原版」默认使用 Play! 官方网页内核。
+- 「移动优化」使用同一版本的定制构建。模拟的 CPU 时钟不变，启用 WebAssembly SIMD 编译，生成的代码可直接调用 Wasm 内存辅助函数。只关闭最终输出画布的多重采样和深度缓冲，保留游戏内部的深度测试和 640×480 输出。
+- 「移动优化 · EE 75%」额外将模拟的 PS2 主处理器时钟降到 75%。部分游戏可能减少断音，也可能出现动作变慢、音画不同步或无法启动。出现异常请切回「移动优化」或「原版」。
+
+打开「设置 → 显示 FPS」，在同一场景连续运行至少 3 秒后暂停。PS2 暂停菜单显示最近一个完整 3 秒采样窗口的两项平均值。「内核」统计 Play! 每秒上报的 GS 帧数。「画面」统计网页每秒在刷新时观察到多少次新帧，可能包含重复画面。这两项都无法直接证明游戏内动作速度正常。关闭 FPS 后网页不再逐帧查询 Play! 计数器。
+
 EmulatorJS 使用 GameManager、WebAssembly 内核和独立 WebGL 画布。触控层叠加在画布上，游戏中静止按键不用逐帧重画。WebGL 显示无法证明游戏内部的 3D 已由 GPU 渲染。NDS 继续使用原有的 Worker、双屏显示和软件 3D 渲染。FPS 浮层按各内核上报的新帧计数，PSP 统计完成的主循环回调，可能包含游戏内部的重复画面。
 
 - `python3 tests/browser-systems.py` 用自行生成的各平台程序验证画面、按键、静音恢复、存档、快照、离线启动及跨平台切换。需安装 Playwright、Pillow 和 Chromium。设置 `WEBKIT=1` 可使用 Playwright WebKit。测试使用临时持久化浏览器配置，WebKit 私密浏览模式可能拒绝存储游戏文件。
@@ -54,6 +62,7 @@ EmulatorJS 使用 GameManager、WebAssembly 内核和独立 WebGL 画布。触�
 - `npm install`：安装测试用依赖（应用运行不依赖 npm）。
 - `npm test`：运行布局、UI 输入桥接、Canvas 渲染和离线缓存检查。
 - `python3 scripts/prepare-play.py` 下载 Play! 的官方发布文件和许可，核对固定哈希后放入 `dist/play/`，仅使用 PS2 时需要。
+- `python3 scripts/build-play-mobile.py /tmp/play-mobile` 重建可选的 PS2 移动版。使用 Python 3.12、emsdk 4.0.1、CMake 3.29.6、Ninja 和 patch。脚本核验每个源码包，应用 `scripts/play-mobile.patch` 并输出构建文件、许可和校验值。发布文件在 `dist/play-mobile/`，运行时由 `dist/play-engine.mjs` 核验大小和 SHA-256。两种 Play! 均按需加载。
 - `npm run dev`：本地开发服务器，访问 http://localhost:4173。
 - `npm run package`：更新开源网页源码下载包。
 

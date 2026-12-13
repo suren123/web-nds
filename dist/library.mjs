@@ -1,9 +1,9 @@
-import {isPSPSave} from './psp-save.mjs?v=0.0.1-pwa25';
-import {isThreeSave} from './three-assets.mjs?v=0.0.1-pwa25';
-import {validatePlaySave} from './play-engine.mjs?v=0.0.1-pwa25';
-import {dbEntries, dbGet, dbMutate, dbPut, legacyRomIdentity, romIdentity} from './storage.mjs?v=0.0.1-pwa25';
-import {defaultLayout, validState} from './layout.mjs?v=0.0.1-pwa25';
-import {SYSTEMS} from './systems.mjs?v=0.0.1-pwa25';
+import {isPSPSave} from './psp-save.mjs?v=0.0.1-pwa26';
+import {isThreeSave} from './three-assets.mjs?v=0.0.1-pwa26';
+import {validatePlaySave} from './play-engine.mjs?v=0.0.1-pwa26';
+import {dbEntries, dbGet, dbMutate, dbPut, legacyRomIdentity, romIdentity} from './storage.mjs?v=0.0.1-pwa26';
+import {defaultLayout, validState} from './layout.mjs?v=0.0.1-pwa26';
+import {SYSTEMS} from './systems.mjs?v=0.0.1-pwa26';
 
 const extraSystems = Object.keys(SYSTEMS).filter(system => system !== 'nds').join('|');
 export const GAME_ID = new RegExp('^(?:(' + extraSystems + ')-)?sha256-[a-f0-9]{64}-[0-9]+$');
@@ -128,16 +128,27 @@ export function getGame(id) {
  return dbGet(gameKey(id));
 }
 
-export function putGameRenderScale(id, renderScale) {
- if (![1, 1.5, 2].includes(renderScale)) throw Error('画面分辨率无效');
+function updateGameOptions(id, options) {
  const key = gameKey(id);
  return dbMutate([key], records => {
   const game = records.get(key);
   if (!game) throw Error('找不到这款游戏');
-  if (systemForId(id) !== 'nds') throw Error('仅 NDS 支持渲染分辨率设置');
-  const updated = {...game, renderScale};
+  const updated = {...game, ...options};
   return {puts: [[key, updated]], result: updated};
  });
+}
+
+export function putGameRenderScale(id, renderScale) {
+ if (![1, 1.5, 2].includes(renderScale)) throw Error('画面分辨率无效');
+ if (systemForId(id) !== 'nds') throw Error('仅 NDS 支持渲染分辨率设置');
+ return updateGameOptions(id, {renderScale});
+}
+
+export function putPS2Mode(id, ps2Mode) {
+ if (systemForId(id) !== 'ps2' || !['standard', 'mobile', 'ee75'].includes(ps2Mode)) {
+  throw Error('PS2 运行模式无效');
+ }
+ return updateGameOptions(id, {ps2Mode});
 }
 
 export async function getGameFile(id) {

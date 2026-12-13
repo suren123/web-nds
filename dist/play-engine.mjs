@@ -1,12 +1,17 @@
 // Play! 0.77-20-gc15873b5. scripts/prepare-play.py stages this build and
 // its license. Keep the optional PS2 download separate from PWA installation.
-const base=new URL('./play/',import.meta.url);
-const cacheName='web-nds-play:'+base.pathname+':c15873b5';
-const assets={
+const standard={base:new URL('./play/',import.meta.url),version:'c15873b5',assets:{
  'Play.js':[206594,'ff2b26ab864d39a6da817b6815614fdd84b98fe3948e8a6272fca4d43b6954b3'],
  'Play.wasm':[2211871,'1261215ca7eb593d18a2a73516cb5d5a864d137700f3ca1329bb3ac1e322d0a7']
-};
-async function readAsset(name,signal){
+}};
+// Built from the same upstream commit by scripts/build-play-mobile.py.
+// Keep the official build and its offline cache independent of this experiment.
+const mobile={base:new URL('./play-mobile/',import.meta.url),version:'c15873b5-mobile1',assets:{
+ 'Play.js':[206290,'9a92dcab61e8ab0a9d8868aa42d73b364ff6e9f2a32d0f7dee9b326469a6c394'],
+ 'Play.wasm':[2241291,'f5a73f05004c27200e8096bb2c885bbe1f015ce0af6c5f283acaf9d32c7ba4f6']
+}};
+async function readAsset({base,version,assets},name,signal){
+ const cacheName='web-nds-play:'+base.pathname+':'+version;
  const [size,hash]=assets[name],url=new URL(name,base);
  async function verify(response){
   if(!response?.ok||response.redirected)return;
@@ -192,7 +197,9 @@ export class PlayEngine {
   if(!elf&&!/\.iso$/i.test(file.name))throw Error('请选择 PS2 ISO 或 ELF 文件');
   if(!this.audio)this.sound();
   this.onStatus?.('正在载入 Play! 内核…');
-  const [js,wasmBinary]=await Promise.all(Object.keys(assets).map(name=>readAsset(name,signal)));
+  const mode=this.context.ps2Mode;
+  const build=mode==='mobile'||mode==='ee75'?mobile:standard;
+  const [js,wasmBinary]=await Promise.all(['Play.js','Play.wasm'].map(name=>readAsset(build,name,signal)));
   signal.throwIfAborted();
   const frame=this.frame=document.createElement('iframe');
   frame.className='core-video';
@@ -245,7 +252,8 @@ export class PlayEngine {
   this.module=vm;
   vm.FS.mkdir('/work');
   vm.discImageDevice=discDevice(vm,file,signal,fail);
-  vm.ccall('initVm',null,[],[]);
+  if(build===mobile)vm.ccall('initVm',null,['number'],[mode==='ee75'?75:100]);
+  else vm.ccall('initVm',null,[],[]);
   if(save?.length){
    for(const [name,data] of parseCard(save)){
     if(data===null)vm.FS.mkdir(vfs+name);
@@ -295,7 +303,20 @@ export class PlayEngine {
   const css='left:'+x/width*100+'%;top:'+y/height*100+'%;width:'+w/width*100+'%;height:'+h/height*100+'%';
   if(this.style!==css){this.frame.style.cssText=css;this.style=css;}
  }
- presentFrame(){if(this.running)this.framesReceived=this.module.getFrames();}
+ // Play! owns the WebGL canvas. Query its mutex-protected GS counter only
+ // for the FPS display. Several GS ticks can occur between browser frames.
+ presentFrame(){
+  if(!this.running)return;
+  const sequence=this.module.getFrames(),now=performance.now();
+  const sample=this.sampleWindow??={time:now,sequence,changes:0};
+  if(sequence!==this.framesReceived&&now>sample.time)sample.changes++;
+  this.framesReceived=sequence;
+  const elapsed=now-sample.time;
+  if(elapsed>=3000){
+   this.rates={core:Math.round((sequence-sample.sequence)*1000/elapsed),visible:Math.round(sample.changes*1000/elapsed)};
+   this.sampleWindow={time:now,sequence,changes:0};
+  }
+ }
  setInput(active,touch,axes){
   if(!this.loaded)return;
   const next=new Set(active);
@@ -314,6 +335,7 @@ export class PlayEngine {
  }
  resume(){
   if(!this.loaded||this.running)return;
+  this.sampleWindow=this.rates=null;
   this.running=true;
   this.sound();
   this.releaseGate?.();
@@ -357,5 +379,6 @@ export class PlayEngine {
   this.scriptURL=this.frame=this.module=this.canvas=this.audio=this.gain=this.style=null;
   this.gate=this.releaseGate=null;
   this.framesReceived=0;
+  this.sampleWindow=this.rates=null;
  }
 }

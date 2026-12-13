@@ -11,4 +11,7 @@ with zipfile.ZipFile(dist/'court-app-source.zip','w',zipfile.ZIP_DEFLATED) as z:
  z.write(root/'LICENSE','LICENSE.txt')
  z.write(dist/'core/NOTICE.html','core/NOTICE.html')
  z.write(root/'scripts/prepare-play.py','scripts/prepare-play.py')
+ z.write(root/'scripts/build-play-mobile.py','scripts/build-play-mobile.py')
+ z.write(root/'scripts/play-mobile.patch','scripts/play-mobile.patch')
+ z.write(dist/'play-mobile/LICENSE.txt','play-mobile/LICENSE.txt')
  z.write(root/'README.md','README.md')

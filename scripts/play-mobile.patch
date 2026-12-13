@@ -1,0 +1,44 @@
+--- a/Source/PS2VM.cpp
++++ b/Source/PS2VM.cpp
+@@ -521 +521 @@
+-	SetEeFrequencyScale(1, 1);
++	ReloadFrameRateLimit();
+--- a/Source/ui_js/Main.cpp
++++ b/Source/ui_js/Main.cpp
+@@ -19 +19 @@
+-	printf("Play! - Version %s\r\n", PLAY_VERSION);
++	printf("Play! c15873b5 - Web Arcade mobile 1\r\n");
+@@ -41 +41 @@
+-extern "C" void initVm()
++extern "C" void initVm(int eePercent)
+@@ -47,0 +48,3 @@
++	attr.antialias = false;
++	attr.depth = false;
++	attr.powerPreference = EM_WEBGL_POWER_PREFERENCE_HIGH_PERFORMANCE;
+@@ -51,0 +55 @@
++	if(eePercent == 75) g_virtualMachine->SetEeFrequencyScale(3, 4);
+--- a/deps/CodeGen/src/Jitter_CodeGen_Wasm.cpp
++++ b/deps/CodeGen/src/Jitter_CodeGen_Wasm.cpp
+@@ -172,9 +172,2 @@
+-EM_JS_DEPS(WasmRegisterExternFunction, "$convertJsFunctionToWasm");
+-EM_JS(int, RegisterExternFunction, (const char* functionName, const char* functionSig), {
+-	let fctName = UTF8ToString(functionName);
+-	let fctSig = UTF8ToString(functionSig);
+-	let fct = Module[fctName];
+-	if(fct === undefined)
+-	{
+-		out(`Warning: Could not find function '${fctName}' (missing export?).`);
+-	}
++EM_JS_DEPS(WasmRegisterExternFunction, "$getWasmTableEntry");
++EM_JS(int, RegisterExternFunction, (uintptr_t functionPtr), {
+@@ -189,3 +181,0 @@
+-	//TODO: Check how we can use the export from the WASM module directly
+-	//instead of having to wrap the wrapper
+-	let wrappedFct = convertJsFunctionToWasm(fct, fctSig);
+@@ -193,2 +183 @@
+-	Module.codeGenImportTable.set(fctId, wrappedFct);
+-	out(`Registered function '${fctName}(${fctSig})' = > id = ${fctId}.`);
++	Module.codeGenImportTable.set(fctId, getWasmTableEntry(functionPtr));
+@@ -208 +197 @@
+-	functionInfo.id = RegisterExternFunction(functionName, functionSig);
++	functionInfo.id = RegisterExternFunction(functionPtr);

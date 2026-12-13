@@ -6,11 +6,11 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / 'dist'
-VERSION = '0.0.1-pwa25'
+VERSION = '0.0.1-pwa26'
 entries = []
 for path in sorted(DIST.rglob('*')):
     rel = path.relative_to(DIST).as_posix()
-    if not path.is_file() or rel.startswith(('play/', 'beta/')) or rel == 'sw.js' or path.suffix not in {'.html', '.css', '.mjs', '.js', '.webmanifest', '.png', '.txt', '.wasm', '.webp', '.svg'}:
+    if not path.is_file() or rel.startswith(('play/', 'play-mobile/', 'beta/')) or rel == 'sw.js' or path.suffix not in {'.html', '.css', '.mjs', '.js', '.webmanifest', '.png', '.txt', '.wasm', '.webp', '.svg'}:
         continue
     data = path.read_bytes()
     entries.append({'path': rel, 'url': rel + '?v=' + VERSION,
